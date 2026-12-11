@@ -62,7 +62,7 @@ is added. Today the workspace has none.
 | CycloneDX SBOM per release | Phase 5 | No release |
 | Artifact attestations and verification script | Phase 5 | No release; needs `id-token: write` in a separate release workflow |
 | OpenSSF Scorecard | Owner decision | Needs a third-party action and write scopes (`security-events`, `id-token`) in its own workflow; see "Not verified" |
-| Signed commits, branch protection, required CI, no force-push, 2FA with a hardware key, signed tags | Owner | Repository and account settings |
+| Signed commits, branch protection, required CI, no force-push, signed tags | Owner | Repository settings (account 2FA dropped by ADR 0007) |
 | `cargo geiger` report | Per release | No unsafe code and no dependencies yet |
 
 ## Sources
