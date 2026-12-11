@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
+# The workspace denies these lints in shipped code; tests may use them.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
