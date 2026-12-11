@@ -1,0 +1,165 @@
+# Aurum threat model
+
+Status: draft, written in Phase 0 before any cryptographic code exists. It
+describes what the design in `docs/BRIEF.md` is meant to achieve. Nothing
+below is implemented yet, and nothing has been independently reviewed. Each
+phase updates this file as mitigations land.
+
+## What Aurum protects
+
+- **The vault contents:** passwords, usernames, URLs, notes, custom fields,
+  attachments, TOTP secrets, SSH private keys, entry history and all
+  timestamps and metadata inside the encrypted body.
+- **The key material:** the master password, key files, hardware-derived
+  secrets, the recovery code, the key-encryption keys and the vault key.
+- **Integrity of the vault:** a vault that opens is the vault that was saved.
+
+## Assumptions
+
+- The operating system, its CSPRNG, the CPU and the firmware are honest while
+  Aurum runs.
+- The primitives are sound: XChaCha20-Poly1305, Argon2id, HKDF-SHA-256,
+  BLAKE2b.
+- The user chooses a master password with real entropy. Argon2id slows
+  guessing; it cannot rescue a guessable password.
+- The binary the user runs is the one that was built from this source.
+  Reproducible builds, signed releases and build attestations (Phase 5) are
+  how a user can check that.
+
+## Adversaries and what Aurum does about them
+
+### 1. Someone who obtains the vault file
+
+A stolen laptop, a copied backup, a file on a shared or synced folder.
+
+- The body is encrypted with XChaCha20-Poly1305 under a random 32-byte vault
+  key that never derives directly from a password.
+- Each unlock method wraps the vault key in its own slot. Password slots go
+  through Argon2id (calibrated to about one second, floors of 64 MiB and 3
+  passes) and then HKDF-SHA-256.
+- The plaintext header holds only what is needed to unlock: IDs, KDF
+  parameters, slots, nonce, padding scheme. It holds no entry data and no
+  timestamps.
+- The body is padded to a multiple of 4 KiB and is not compressed, so file
+  size reveals little and compression side channels do not apply.
+
+**Limits.** The header reveals which unlock methods exist and the KDF cost.
+File size still reveals the approximate amount of data. An attacker can run
+an offline guessing attack limited only by Argon2id cost and password
+strength. A slot protected only by a hardware key rests on that key and its
+PIN; the interface labels it as lower assurance.
+
+### 2. Someone who modifies the vault file
+
+- Header and body are authenticated. Any changed bit must make opening fail;
+  tests flip every bit to prove it.
+- Slot associated data binds each slot to its vault, so a slot cannot be
+  moved to another vault.
+- Parsers treat the file as hostile: size caps, entry-count caps, bounded
+  recursion, caps on KDF parameters so a crafted file cannot exhaust memory,
+  and rejection of unknown versions and unknown critical flags.
+- Saves are atomic, with one previous version kept as `.bak`, so a crash
+  leaves either the old vault or the new one.
+
+**Limits.** An attacker who can write the file can always destroy it. Keep
+backups.
+
+### 3. Someone who replaces the vault with an older copy (rollback)
+
+- The encrypted body carries a monotonic save counter and a random save ID.
+  Aurum records the highest counter seen per vault in a local state file and
+  warns clearly when a vault is older than the one last seen.
+
+**Limits.** Detection works only on a device that has already seen the newer
+version. An attacker with local access can delete the state file. Detection
+happens after unlock, because the counter is inside the encrypted body.
+
+### 4. Another local user, or a process running as a different user
+
+- Vault files, the state file, IPC sockets and exported files are created
+  readable by the owner only (`0600`, or a user-only ACL on Windows).
+- Secrets are never accepted as command-line arguments, so they do not show
+  in process listings or shell history.
+- Core dumps and crash dumps are disabled for the process where the OS
+  allows it.
+
+### 5. Disclosure of memory after the fact
+
+Swap files, hibernation images, crash dumps, memory reuse.
+
+- Secrets live only in zeroizing buffers and are wiped on drop and on lock.
+  Secret types cannot be cloned and print `[REDACTED]` in debug output.
+- The vault key and decrypted pages are locked in memory (`mlock`,
+  `VirtualLock`). If locking fails Aurum warns; strict mode refuses to
+  unlock.
+- Release builds abort on panic and do not unwind through secret-holding
+  frames.
+
+**Limits.** These are best-effort. Hibernation can write locked pages to
+disk on some systems. The compiler, allocator, GUI toolkit and OS may make
+copies Aurum cannot reach. In the GUI, a revealed secret passes through
+text-layout buffers that may not zeroize; reveal is opt-in and short. A field
+being displayed is, necessarily, in the GUI's memory.
+
+### 6. Leaks through the clipboard and the screen
+
+- The clipboard auto-clears after 20 seconds by default, and only if it
+  still holds the value Aurum put there.
+- On Windows, Aurum sets the clipboard formats that keep a value out of
+  clipboard history and cloud sync, and can exclude its window from screen
+  capture.
+- Fields are masked by default. Aurum locks when idle (default 5 minutes),
+  and on suspend, session lock and optionally minimize.
+
+**Limits.** Any program running as the user can read the clipboard while the
+value is there. Clipboard managers on X11 and Wayland may retain it. Screen
+capture exclusion depends on the OS and is not available everywhere.
+
+### 7. Supply-chain compromise
+
+- The dependency set is small, RustCrypto-first, and restricted to
+  crates.io. Each crate needs an ADR justification and a `cargo vet` entry.
+- `Cargo.lock` is committed and builds use `--locked`. CI runs `cargo deny`
+  (advisories, bans, licenses, sources) and `cargo audit`.
+- New releases are adopted after about 7 days unless they fix an advisory.
+- Planned for release: vendored sources, an SBOM, signed tags, artifact
+  attestations and reproducible builds.
+
+**Limits.** Audits reduce risk; they do not remove it. A malicious
+dependency or compiler that slips through runs with full access to secrets.
+
+### 8. The network
+
+Aurum contains no networking code: no sync, no telemetry, no update check,
+no breach-check lookups. There is no remote attack surface of Aurum's own,
+and nothing to exfiltrate through Aurum itself. CI enforces this three ways:
+banned crates in `deny.toml`, a source scan for socket APIs, and a review of
+the resolved dependency tree. From Phase 4 the key-holding helper is also
+sandboxed with network sockets denied.
+
+## Not defended against
+
+- **Malware running as the user while the vault is unlocked.** It can read
+  process memory, log keystrokes, capture the screen or drive the interface.
+  Process hardening (non-dumpable process, ptrace restrictions, and from
+  Phase 4 a sandboxed key-holding helper) raises the cost but does not stop
+  it.
+- **A compromised operating system, kernel, firmware or hardware**, including
+  hardware keyloggers and cold-boot or DMA attacks on a running machine.
+- **An administrator or root user** on the same machine.
+- **Coercion.** There is no duress vault or deniability feature.
+- **A weak or reused master password**, or a recovery code stored carelessly.
+- **Loss of all unlock methods.** There is no backdoor. Without a working
+  slot the data is gone.
+- **Leaks by other programs** after a secret leaves Aurum: a terminal's
+  scrollback after `--show`, a clipboard manager, a browser, a plaintext CSV
+  export the user asked for.
+- **Quantum adversaries** recording key exchanges: Aurum performs none. The
+  symmetric primitives use 256-bit keys.
+
+## Known limits of the design before Phase 4
+
+Until the process split in Phase 4, the CLI and GUI call `aurum-core` in
+process, so the user-interface process holds the vault key and the decrypted
+entries while unlocked. After Phase 4 a separate helper holds them and the
+GUI receives only the fields the user asks to see.
