@@ -40,8 +40,8 @@ payload's associated data as "the magic, version and exact header bytes",
 and also requires that flipping any bit of the header fails authentication.
 The flags and header-length fields sit in the prefix. To satisfy the
 bit-flip requirement the associated data will be the **entire 16-byte prefix
-followed by the exact header bytes**. This only adds authenticated data. It
-is flagged for the owner to confirm when the Phase 1a spec is reviewed.
+followed by the exact header bytes**. This only adds authenticated data. The
+owner confirmed this on 2026-12-11.
 
 ## Sources
 

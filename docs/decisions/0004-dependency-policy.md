@@ -33,8 +33,8 @@ is added. Today the workspace has none.
 - `cargo audit --deny warnings`.
 - `cargo vet --locked`. `supply-chain/` is initialised while there are zero
   third-party crates, so every crate added later needs an audit entry or a
-  recorded import, reviewed in the pull request. No imports are configured
-  yet; which organisations' audits to trust is an owner decision.
+  recorded import, reviewed in the pull request. Which organisations'
+  audits are imported is decided in ADR 0006.
 - The network ban, in three independent layers: the `deny.toml` ban list;
   `ci/dep-tree-check.sh`, which reviews `cargo tree -e features` for
   networking crates and for socket features such as `tokio/net`; and

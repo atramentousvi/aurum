@@ -39,7 +39,7 @@ open or states in a way that needs interpreting. They are collected here.
    the no-copying rule. The rule is therefore applied to code, scripts,
    interface text and user-facing documentation, and CI enforces it there.
    Governance documents (`CLAUDE.md`, `CONTRIBUTING.md`, `docs/`) are
-   exempt. Flagged for the owner to confirm.
+   exempt. The owner confirmed this reading on 2026-12-11.
 
 6. **Fuzz smoke run deferred.** The brief lists a short fuzz run among the
    CI steps. There is nothing to fuzz in an empty workspace, and a
