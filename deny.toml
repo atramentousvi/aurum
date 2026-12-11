@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: GPL-3.0-only
+#
+# cargo-deny configuration. CI runs:
+#   cargo deny check advisories bans licenses sources
+#
+# Aurum is offline-only. The bans below keep networking and TLS stacks out of
+# the dependency graph on every target. See docs/decisions/0004.
+
+[graph]
+# No target filter: check the dependency graph for every platform.
+all-features = true
+
+[advisories]
+# No advisory is ignored. Adding an entry here needs an ADR.
+ignore = []
+unmaintained = "all"
+yanked = "deny"
+
+[licenses]
+# GPL-3.0-compatible licenses permitted for dependencies. Anything else fails.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "MPL-2.0",
+]
+confidence-threshold = 0.93
+# Aurum's own crates are GPL-3.0-only. The exception is per crate so that a
+# GPL dependency cannot arrive without a decision.
+exceptions = [
+    { allow = ["GPL-3.0-only"], crate = "aurum-core" },
+    { allow = ["GPL-3.0-only"], crate = "aurum-os" },
+    { allow = ["GPL-3.0-only"], crate = "aurum-hw" },
+    { allow = ["GPL-3.0-only"], crate = "aurum-cli" },
+    { allow = ["GPL-3.0-only"], crate = "aurum-gui" },
+]
+# Nothing in the allow list is in use while the workspace has no
+# dependencies; that is expected and must not fail the check.
+unused-allowed-license = "allow"
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+deny = [
+    # HTTP clients, servers and RPC.
+    { crate = "reqwest", reason = "Aurum is offline-only: no networking crates" },
+    { crate = "hyper", reason = "Aurum is offline-only: no networking crates" },
+    { crate = "hyper-util", reason = "Aurum is offline-only: no networking crates" },
+    { crate = "h2", reason = "Aurum is offline-only: no networking crates" },
+    { crate = "ureq", reason = "Aurum is offline-only: no networking crates" },
+    { crate = "isahc", reason = "Aurum is offline-only: no networking crates" },
+    { crate = "curl", reason = "Aurum is offline-only: no networking crates" },
+    { crate = "surf", reason = "Aurum is offline-only: no networking crates" },
+    { crate = "attohttpc", reason = "Aurum is offline-only: no networking crates" },
+    { crate = "tonic", reason = "Aurum is offline-only: no networking crates" },
+    # TLS stacks. Nothing to encrypt in transit, and OpenSSL is banned outright.
+    { crate = "openssl", reason = "OpenSSL is banned; use RustCrypto" },
+    { crate = "openssl-sys", reason = "OpenSSL is banned; use RustCrypto" },
+    { crate = "native-tls", reason = "Aurum is offline-only: no TLS stacks" },
+    { crate = "rustls", reason = "Aurum is offline-only: no TLS stacks" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

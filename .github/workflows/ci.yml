@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
+name: CI
+
+on:
+  push:
+  pull_request:
+
+# Read-only. No job in this workflow needs to write anything.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: 5
+
+jobs:
+  build:
+    name: build and test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # rustup reads rust-toolchain.toml and installs the pinned toolchain.
+      - name: Show toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Network ban, source scan
+        run: |
+          bash ci/no-network.sh --self-test
+          bash ci/no-network.sh
+
+      - name: Source rules
+        run: bash ci/check-source-rules.sh
+
+  supply-chain:
+    name: supply chain
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_DENY_VERSION: "0.22.3"
+      CARGO_AUDIT_VERSION: "0.23.0"
+      CARGO_VET_VERSION: "0.10.3"
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Show toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Cache CI tools
+        id: tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/ci-tools
+          key: ci-tools-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-deny${{ env.CARGO_DENY_VERSION }}-audit${{ env.CARGO_AUDIT_VERSION }}-vet${{ env.CARGO_VET_VERSION }}
+
+      # Built from crates.io with each tool's own lockfile, at pinned versions.
+      - name: Install CI tools
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          cargo install --locked --root "$HOME/ci-tools" "cargo-deny@${CARGO_DENY_VERSION}"
+          cargo install --locked --root "$HOME/ci-tools" "cargo-audit@${CARGO_AUDIT_VERSION}"
+          cargo install --locked --root "$HOME/ci-tools" "cargo-vet@${CARGO_VET_VERSION}"
+
+      - name: Add CI tools to PATH
+        run: echo "$HOME/ci-tools/bin" >> "$GITHUB_PATH"
+
+      - name: Network ban, dependency bans, licenses, sources, advisories
+        run: cargo deny check advisories bans licenses sources
+
+      - name: Network ban, resolved dependency tree
+        run: bash ci/dep-tree-check.sh
+
+      - name: Advisories (cargo audit)
+        run: cargo audit --deny warnings
+
+      - name: Dependency audits (cargo vet)
+        run: cargo vet --locked
