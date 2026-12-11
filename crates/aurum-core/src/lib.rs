@@ -22,4 +22,4 @@ pub use error::{Error, Result};
 pub use recovery::RecoveryCode;
 pub use secret::SecretBytes;
 pub use state::{RollbackStatus, StateFile};
-pub use vault::{CreateOptions, OpenMode, Unlock, Vault, calibrate};
+pub use vault::{CreateOptions, Fido2Combine, OpenMode, Unlock, Vault, calibrate};

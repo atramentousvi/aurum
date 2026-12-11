@@ -144,8 +144,8 @@ Each slot is a CBOR map:
 | --- | --- | --- |
 | 1 | `password` | 6.1 |
 | 2 | `recovery` | 6.2 |
-| 3 | `fido2-hmac-secret` | Reserved; defined in Phase 1b |
-| 4 | `yubikey-hmac-sha1` | Reserved; defined in Phase 1b |
+| 3 | `fido2-hmac-secret` | 6.5 |
+| 4 | `yubikey-hmac-sha1` | 6.6 |
 
 A reader MUST reject unknown slot types. (A later version may relax this.)
 
@@ -219,7 +219,97 @@ another vault, retyped, or have its parts changed.
 
 Unlocking tries every slot whose type and parts match the supplied
 factors. Failure of all of them is reported as one generic error that never
-says which factor was wrong.
+says which factor was wrong. For hardware slots, software may also report
+problems that belong to the security key itself: no matching key connected,
+no touch in time, or a wrong key PIN.
+
+### 6.5 FIDO2 hmac-secret slot (type 3)
+
+Params:
+
+| Key | Field | Type | Notes |
+| --- | --- | --- | --- |
+| 1 | salt | bstr (32) | HKDF salt, `random(32)` per slot |
+| 2 | parts | uint | Bit set: bit 0 password, bit 1 key file, bit 2 hardware (MUST be set). Allowed values: 4, 5, 7. |
+| 3 | credential_id | bstr (1..1023) | The FIDO2 credential ID returned at enrollment |
+| 4 | hmac_salt | bstr (32) | `random(32)`, the `hmac-secret` salt input |
+
+The credential is created for the fixed relying party ID `aurum.invalid`,
+with the `hmac-secret` extension, user verification required and no
+resident key. Unlocking requests an assertion for `credential_id` with user
+verification and `salt1 = hmac_salt`; the 32-byte `hmac-secret` output is
+`hw_part`. User verification is always requested, so the authenticator
+always uses the same one of its two per-credential secrets.
+
+```text
+ikm = pw_part ‖ kf_part ‖ hw_part     (pw_part, kf_part present per parts)
+KEK = HKDF(salt = params.salt, ikm = ikm,
+           info = "aurum/v1/kek/fido2-hmac-secret", L = 32)
+```
+
+`parts = 4` is a hardware-only slot. Its second factor is the key's PIN,
+and software MUST label it as lower assurance than a slot that also needs
+the password.
+
+### 6.6 YubiKey HMAC-SHA1 slot (type 4)
+
+Params:
+
+| Key | Field | Type | Notes |
+| --- | --- | --- | --- |
+| 1 | salt | bstr (32) | HKDF salt, `random(32)` per slot |
+| 2 | parts | uint | As 6.5, but bit 0 MUST be set. Allowed values: 5, 7. |
+| 3 | challenge | bstr (32) | `random(32)` |
+| 4 | otp_slot | uint | YubiKey configuration slot, 1 or 2 (2 is the default) |
+
+```text
+response = HMAC-SHA1 response of the key in otp_slot to challenge (20 bytes)
+hw_part  = HKDF(salt = params.challenge, ikm = response,
+                info = "aurum/v1/hw/yubikey-hmac-sha1", L = 32)
+ikm      = pw_part ‖ kf_part ‖ hw_part
+KEK      = HKDF(salt = params.salt, ikm = ikm,
+                info = "aurum/v1/kek/yubikey-hmac-sha1", L = 32)
+```
+
+This slot is never hardware-only. The key should be configured to require
+a touch.
+
+### 6.7 Slot policy
+
+These rules are enforced when slots are added or removed, not when a file is
+read:
+
+- A vault keeps at least one slot.
+- A hardware-only slot is never the only slot: a vault that has one also
+  has at least one other slot.
+- No two type 3 slots share a `credential_id`. Enrollment passes the vault's
+  existing credential IDs as the authenticator's exclude list, so a second
+  type 3 slot is always a different physical key.
+
+### 6.8 Hardware test vector
+
+Computed independently by `docs/format-v1-hw-reference.py`
+(standard library only). All values hex; a long value continues on the
+following lines. `seq(a, n)` is the `n` bytes `a, a+1, ...` modulo 256.
+
+```text
+pw_part      = seq(0x00, 32)                (stands in for Argon2id output)
+kf_part      = seq(0x20, 32)
+type 3, parts 7, salt = seq(0x40, 32), credential_id = seq(0x60, 40),
+        hmac_salt = seq(0x90, 32), hmac-secret output = seq(0xB0, 32)
+params_bytes = a4015820404142434445464748494a4b4c4d4e4f505152535455565758595a5b
+               5c5d5e5f0207035828606162636465666768696a6b6c6d6e6f70717273747576
+               7778797a7b7c7d7e7f8081828384858687045820909192939495969798999a9b
+               9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf
+KEK          = 314a862feb50c3995693407dc049706bdbc2123e83132bf6138697550f414b1c
+type 4, parts 5, salt = seq(0x40, 32), challenge = seq(0xD0, 32), otp_slot 2,
+        response = seq(0xF0, 20)
+params_bytes = a4015820404142434445464748494a4b4c4d4e4f505152535455565758595a5b
+               5c5d5e5f0205035820d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6
+               e7e8e9eaebecedeeef0402
+hw_part      = 2bcb89467dbbeebde638d22cf5396a59467a0765d137db7d8a65030b3b994177
+KEK          = 17d5272fddfa906f649a2cfa5f6daef985fb565f102ef0a4259e7547403b3373
+```
 
 ## 7. Vault body (provisional)
 
@@ -274,6 +364,7 @@ A writer MUST draw a fresh `payload_nonce` for every save.
 | Whole vault file | 256 MiB |
 | Header | 64 KiB |
 | Slots per vault | 32 |
+| FIDO2 credential ID | 1023 bytes |
 
 ## 11. Local rollback state file
 

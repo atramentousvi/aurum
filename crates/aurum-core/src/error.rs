@@ -46,6 +46,11 @@ pub enum Error {
     RecoveryUnconfirmed,
     /// A password is not valid UTF-8.
     InvalidPassword,
+    /// A security key reported a problem. These may be shown to the user;
+    /// none of them concerns the vault's own secrets.
+    Hardware(aurum_hw::HwError),
+    /// A hardware-only slot would be the vault's only slot (section 6.7).
+    HardwareOnlyNeedsBackup,
 }
 
 impl fmt::Display for Error {
@@ -66,6 +71,10 @@ impl fmt::Display for Error {
             Error::LastSlot => f.write_str("a vault must keep at least one unlock method"),
             Error::IntegrityFailed => f.write_str("the vault contents failed authentication"),
             Error::InvalidPassword => f.write_str("the password is not valid UTF-8"),
+            Error::Hardware(e) => write!(f, "{e}"),
+            Error::HardwareOnlyNeedsBackup => f.write_str(
+                "a hardware-only unlock method needs another unlock method or a recovery code",
+            ),
             Error::RecoveryUnconfirmed => {
                 f.write_str("the new recovery code must be confirmed before saving")
             }
@@ -77,6 +86,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Error::Io(e) => Some(e),
+            Error::Hardware(e) => Some(e),
             _ => None,
         }
     }
@@ -85,6 +95,12 @@ impl std::error::Error for Error {
 impl From<io::Error> for Error {
     fn from(e: io::Error) -> Self {
         Error::Io(e)
+    }
+}
+
+impl From<aurum_hw::HwError> for Error {
+    fn from(e: aurum_hw::HwError) -> Self {
+        Error::Hardware(e)
     }
 }
 

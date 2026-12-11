@@ -33,6 +33,7 @@ name = "aurum-core"
 version = "0.0.0"
 dependencies = [
  "argon2",
+ "aurum-hw",
  "aurum-os",
  "blake2",
  "chacha20poly1305",
