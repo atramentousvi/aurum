@@ -1,0 +1,358 @@
+# Aurum vault format, version 1
+
+Status: **draft**, implemented in Phase 1a. The format is not frozen until the 1.0 release. Until
+then it may change without a version bump, because no real vault exists.
+The vault body (section 7) is provisional until Phase 1c defines the entry
+model.
+
+This document is the source of truth for the file layout. The
+implementation in `aurum-core` follows it, and the test vector in section 13
+is checked by the test suite.
+
+Key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
+
+## 1. Overview
+
+A vault is one file:
+
+```text
++------------------+----------------------+--------------------------------+
+| prefix (16 B)    | header (CBOR)        | payload (ciphertext || tag)    |
++------------------+----------------------+--------------------------------+
+```
+
+- The **prefix** identifies the file and gives the header length.
+- The **header** is plaintext CBOR holding only what is needed to unlock:
+  IDs, KDF parameters, key slots, the payload nonce, the padding scheme. It
+  holds no entry data and no timestamps.
+- The **payload** is the vault body, padded and sealed with
+  XChaCha20-Poly1305 under the 32-byte vault key.
+
+Each unlock method is a **key slot** that wraps the same vault key under its
+own key-encryption key (KEK). The vault key is random and never derives from
+a password.
+
+All multi-byte integers outside CBOR are unsigned big-endian.
+
+## 2. Primitives and identifiers
+
+| Name | Definition |
+| --- | --- |
+| `AEAD` | AEAD_XChaCha20_Poly1305 (draft-irtf-cfrg-xchacha-03): 32-byte key, 24-byte nonce, 16-byte tag. Cipher ID **1**. |
+| `Argon2id` | Argon2id version 0x13 (RFC 9106), no secret value, no associated data, 32-byte output. KDF ID **1**. |
+| `HKDF` | HKDF with SHA-256 (RFC 5869), extract then expand, 32-byte output. |
+| `BLAKE2b-256` | Unkeyed BLAKE2b with a 32-byte digest length parameter (RFC 7693). Not a truncation of BLAKE2b-512. |
+| `random(n)` | `n` bytes from the operating system CSPRNG. |
+| `‖` | Byte-string concatenation. |
+| `u16be(x)`, `u32be(x)`, `u64be(x)` | Fixed-width big-endian encodings. |
+
+## 3. Prefix
+
+| Offset | Size | Field | Value |
+| --- | --- | --- | --- |
+| 0 | 8 | magic | ASCII `AURUMVLT` (`41 55 52 55 4D 56 4C 54`) |
+| 8 | 2 | version | `u16be`, **1** for this document |
+| 10 | 2 | flags | `u16be` |
+| 12 | 4 | header_len | `u32be`, length of the header in bytes |
+
+Rules:
+
+- A reader MUST reject a file whose magic differs.
+- A reader MUST reject any version it does not implement. Older versions are
+  opened read-only or upgraded by an explicit `upgrade` operation; that path
+  is defined when version 2 exists.
+- Flags: bits 0 to 7 are **critical**, bits 8 to 15 are **non-critical**.
+  Version 1 defines no flags. A reader MUST reject a file with any unknown
+  critical bit set and MUST ignore unknown non-critical bits. A writer MUST
+  write 0.
+- `header_len` MUST be between 1 and 65 536 inclusive.
+
+## 4. CBOR profile
+
+The header, the vault body and the local state file (section 11) are CBOR
+(RFC 8949) restricted to this profile. Writers MUST produce it and readers
+MUST reject anything outside it.
+
+- Allowed major types: 0 (unsigned integer), 2 (byte string), 3 (text
+  string, valid UTF-8), 4 (array), 5 (map), and from major type 7 only
+  `false` (0xF4) and `true` (0xF5).
+- Not allowed: negative integers, tags, floating point, `null`,
+  `undefined`, other simple values, and indefinite lengths.
+- Every integer and length uses the shortest encoding (RFC 8949 section
+  4.2.1, preferred serialization).
+- Map keys are unsigned integers in strictly increasing order. This is the
+  RFC 8949 core deterministic ordering for such keys, and it forbids
+  duplicates.
+- Unknown map keys are an error unless this document says otherwise.
+- A declared length MUST NOT exceed the bytes remaining in the input.
+- The CBOR item MUST span its input exactly: trailing bytes are an error.
+
+Every byte string and text string with a fixed size in this document MUST
+have exactly that size.
+
+## 5. Header
+
+The header is one CBOR map:
+
+| Key | Field | Type | Notes |
+| --- | --- | --- | --- |
+| 1 | vault_id | bstr (16) | `random(16)` at creation; never changes |
+| 2 | cipher_id | uint | **1** (XChaCha20-Poly1305) |
+| 3 | kdf | map | section 5.1 |
+| 4 | slots | array of map | section 6; 1 to 32 entries |
+| 5 | payload_nonce | bstr (24) | `random(24)`, fresh on every save |
+| 6 | padding | uint | **1** (section 8) |
+
+A reader MUST reject unknown `cipher_id`, `kdf.id` and `padding` values.
+
+The header bytes are authenticated exactly as stored (section 9). A reader
+MUST NOT re-encode the header before verifying it.
+
+### 5.1 KDF parameters
+
+| Key | Field | Type | Notes |
+| --- | --- | --- | --- |
+| 1 | id | uint | **1** (Argon2id v1.3) |
+| 2 | memory_kib | uint | Argon2 `m` in KiB |
+| 3 | passes | uint | Argon2 `t` |
+| 4 | lanes | uint | Argon2 `p` |
+| 5 | salt | bstr (32) | `random(32)` at creation |
+
+| Bound | memory_kib | passes | lanes |
+| --- | --- | --- | --- |
+| Starting point for calibration | 262 144 (256 MiB) | 3 | 4 |
+| Floor: creation is refused below it, opening warns | 65 536 (64 MiB) | 3 | |
+| Hard cap: reading is refused above it | 1 048 576 (1 GiB) | 64 | 64 |
+| Hard minimum: reading is refused below it | 8 × lanes | 1 | 1 |
+
+The hard minimum comes from RFC 9106 section 3.1 (`m >= 8p`). The caps stop
+a hostile file from exhausting memory or time before any authentication is
+possible.
+
+## 6. Key slots
+
+Each slot is a CBOR map:
+
+| Key | Field | Type | Notes |
+| --- | --- | --- | --- |
+| 1 | type | uint | table below |
+| 2 | params | map | depends on type |
+| 3 | nonce | bstr (24) | `random(24)`, fresh whenever the slot is (re)wrapped |
+| 4 | wrapped_key | bstr (48) | AEAD ciphertext of the vault key (32) ‖ tag (16) |
+
+| Type | Name | Defined in |
+| --- | --- | --- |
+| 1 | `password` | 6.1 |
+| 2 | `recovery` | 6.2 |
+| 3 | `fido2-hmac-secret` | Reserved; defined in Phase 1b |
+| 4 | `yubikey-hmac-sha1` | Reserved; defined in Phase 1b |
+
+A reader MUST reject unknown slot types. (A later version may relax this.)
+
+### 6.1 Password slot (type 1)
+
+Params:
+
+| Key | Field | Type | Notes |
+| --- | --- | --- | --- |
+| 1 | salt | bstr (32) | HKDF salt, `random(32)` per slot |
+| 2 | parts | uint | Bit set: bit 0 password (MUST be set), bit 1 key file. Other bits MUST be 0. |
+
+KEK derivation:
+
+```text
+pw_part  = Argon2id(NFC(password), salt = kdf.salt, m = kdf.memory_kib,
+                    t = kdf.passes, p = kdf.lanes, taglen = 32)
+kf_part  = BLAKE2b-256(entire key file contents)      if parts bit 1
+ikm      = pw_part ‖ kf_part                          (kf_part omitted if absent)
+KEK      = HKDF(salt = params.salt, ikm = ikm,
+                info = "aurum/v1/kek/password", L = 32)
+```
+
+The password MUST be valid UTF-8; anything else is refused. `NFC(password)`
+is its Unicode Normalization Form C (Unicode Standard Annex #15), encoded
+as UTF-8. Normalizing means a password typed on systems that compose
+characters differently (for example `é` as U+00E9 or as U+0065 U+0301)
+derives the same key. Every part is exactly 32 bytes and the
+authenticated `parts` field fixes which are present, so the concatenation is
+unambiguous.
+
+### 6.2 Recovery slot (type 2)
+
+Params:
+
+| Key | Field | Type | Notes |
+| --- | --- | --- | --- |
+| 1 | salt | bstr (32) | HKDF salt, `random(32)` per slot |
+
+```text
+secret = the 20-byte recovery secret (section 6.3)
+KEK    = HKDF(salt = params.salt, ikm = secret,
+              info = "aurum/v1/kek/recovery", L = 32)
+```
+
+The secret is 160 random bits, so no password stretching is applied.
+
+### 6.3 Recovery code
+
+- `secret = random(20)`.
+- `check = first 15 bits of SHA-256("aurum/v1/recovery-check" ‖ secret)`.
+- The code is the 175-bit string `secret ‖ check`, written in Crockford
+  Base32 (35 characters) in 7 groups of 5 separated by `-`.
+- Alphabet: `0123456789ABCDEFGHJKMNPQRSTVWXYZ`. Input is case-insensitive;
+  `O` reads as `0`; `I` and `L` read as `1`; `-` and spaces are ignored.
+- The check only catches typing mistakes. It adds no security.
+- The code is shown once at creation and never stored.
+
+### 6.4 Wrapping
+
+```text
+slot_ad = "aurum/v1/slot" ‖ magic ‖ u16be(version) ‖ vault_id
+          ‖ u16be(type) ‖ u32be(len(params_bytes)) ‖ params_bytes
+wrapped_key = AEAD-Seal(key = KEK, nonce = slot.nonce,
+                        ad = slot_ad, plaintext = vault_key)
+```
+
+`params_bytes` are the exact stored CBOR bytes of the slot's `params` map.
+Binding the vault ID, type and params means a slot cannot be moved to
+another vault, retyped, or have its parts changed.
+
+Unlocking tries every slot whose type and parts match the supplied
+factors. Failure of all of them is reported as one generic error that never
+says which factor was wrong.
+
+## 7. Vault body (provisional)
+
+The plaintext body is one CBOR map:
+
+| Key | Field | Type | Notes |
+| --- | --- | --- | --- |
+| 1 | body_version | uint | **1** |
+| 2 | save_counter | uint (u64) | 0 for a vault not yet saved; every save adds exactly 1, so the first file written holds 1 |
+| 3 | save_id | bstr (16) | `random(16)` on every save |
+| 4 | data | bstr | Placeholder content for Phase 1a. Phase 1c replaces it with the entry model (groups, entries, history, settings). |
+
+All timestamps, entries, groups, attachments and settings live in the body.
+
+## 8. Padding (scheme 1)
+
+```text
+plaintext = u64be(len(body)) ‖ body ‖ zero bytes
+```
+
+The number of zero bytes is the smallest that makes `len(plaintext)` a
+multiple of 4096. The plaintext is therefore at least 4096 bytes. There is
+no compression.
+
+On reading, after decryption: the length prefix MUST NOT exceed
+`len(plaintext) - 8`, every padding byte MUST be zero, and `len(plaintext)`
+MUST be a multiple of 4096.
+
+## 9. Payload
+
+```text
+payload_ad = prefix (all 16 bytes) ‖ header_bytes
+payload    = AEAD-Seal(key = vault_key, nonce = header.payload_nonce,
+                       ad = payload_ad, plaintext = plaintext)
+```
+
+The payload is everything after the header to the end of the file. Its
+length minus 16 MUST be a positive multiple of 4096.
+
+The associated data covers the whole prefix, including flags and
+`header_len`, and the exact header bytes. Changing any bit of the file
+therefore makes decryption fail, which the test suite checks bit by bit.
+(This covers more than the brief's wording of "magic, version and header
+bytes"; the owner approved it.)
+
+A writer MUST draw a fresh `payload_nonce` for every save.
+
+## 10. Size limits
+
+| Limit | Default |
+| --- | --- |
+| Whole vault file | 256 MiB |
+| Header | 64 KiB |
+| Slots per vault | 32 |
+
+## 11. Local rollback state file
+
+Not part of the vault. One file per user, in the OS application-data
+directory, readable only by the user, written atomically. It holds no
+secrets.
+
+```text
+magic "AURUMSTA" (8) ‖ u16be(1) ‖ CBOR map
+```
+
+| Key | Field | Type |
+| --- | --- | --- |
+| 1 | vaults | array of `[vault_id bstr(16), save_counter uint, save_id bstr(16)]`, at most 4096 entries, sorted by `vault_id`, no duplicates |
+
+On open, after unlock:
+
+- `save_counter` below the recorded one: **rollback**.
+- Equal counter but a different `save_id`: **diverged** (two different saves
+  claim the same counter). Treated like a rollback.
+- Otherwise the record is raised to the vault's values.
+
+After a save, the record is raised to the new counter. After a legitimate
+restore the user accepts the rollback explicitly and the record is reset to
+the opened vault's values.
+
+## 12. Atomic save
+
+1. Write the new file to a fresh temporary file in the vault's directory,
+   created with owner-only permissions.
+2. Flush it to stable storage.
+3. If a vault exists, copy it to `<vault>.bak` through a temporary file in
+   the same way, flush, and rename it over any old `.bak`.
+4. Rename the temporary file over the vault (on Windows with write-through).
+5. Flush the directory where the platform allows it.
+
+A failure at any step leaves the vault as either the complete old file or
+the complete new file. An advisory lock on `<vault>.lock` is held while the
+vault is open for writing. The lock file is not deleted on release, because
+deleting it would race with another process acquiring it.
+
+## 13. Test vector
+
+A complete file built from the fixed inputs below. `seq(n, s)` means the
+`n` bytes `s, s+1, s+2, ...` (mod 256).
+
+| Input | Value |
+| --- | --- |
+| vault_id | `seq(16, 0x00)` |
+| kdf | memory_kib 65 536, passes 3, lanes 1, salt `seq(32, 0x10)` |
+| vault key | `seq(32, 0x40)` |
+| Slot 1 | password, parts 3 (password and key file) |
+| password | ASCII `correct horse battery staple` |
+| key file contents | ASCII `aurum key file` followed by one LF byte (15 bytes) |
+| slot 1 salt, nonce | `seq(32, 0x60)`, `seq(24, 0x80)` |
+| Slot 2 | recovery |
+| recovery secret | `seq(20, 0xA0)` |
+| slot 2 salt, nonce | `seq(32, 0xC0)`, `seq(24, 0xE0)` |
+| payload_nonce | `seq(24, 0x30)` |
+| body | save_counter 1, save_id `seq(16, 0xF0)`, data ASCII `hello, vault` |
+
+Intermediate values:
+
+| Value | Hex |
+| --- | --- |
+| Argon2id(password) | `d1612bfcd9818b88068c262e66bc6608fc057ac6f72666cbe9bd98954fa3bf5e` |
+| BLAKE2b-256(key file) | `8a9af96aee16787301bbfdb78aedf95893a59c7e6a9f1469610e592253e6d950` |
+| slot 1 KEK | `65b138a82c0f57f0e5a9f47b9eeac315771daa7e1e7f403e006cf1dc792d607b` |
+| slot 2 KEK | `35e2d3f03167d58c59b5087d6d80c67ec839e611c3f52729df1c1cf544a43bf1` |
+
+The resulting 4 467-byte file is in
+`crates/aurum-core/tests/data/format-v1-vector.hex`. It begins:
+
+```text
+415552554d564c540001000000000153a60150000102030405060708090a0b0c
+```
+
+It was produced twice, by `aurum-core` and by `docs/format-v1-reference.py`,
+an independent Python implementation of this document that uses libsodium
+for XChaCha20-Poly1305 and the Argon2 reference C code; the two outputs are
+identical. The test suite checks that `aurum-core` reproduces the file and
+that each slot unlocks it.

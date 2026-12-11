@@ -32,6 +32,11 @@ expect_used = "deny"
 panic = "deny"
 indexing_slicing = "deny"
 
+# Optimize dependencies in debug and test builds so Argon2 at its security
+# floor runs in tests at a usable speed. Aurum's own code stays unoptimized.
+[profile.dev.package."*"]
+opt-level = 3
+
 [profile.release]
 panic = "abort"
 overflow-checks = true

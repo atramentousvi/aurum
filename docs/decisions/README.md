@@ -11,9 +11,14 @@ anything that could not be verified when it was written.
 | --- | --- | --- |
 | [0001](0001-vault-format.md) | Vault file format | Accepted |
 | [0002](0002-cryptographic-primitives.md) | Cryptographic primitives | Accepted |
-| [0003](0003-serialization.md) | Serialization with CBOR | Accepted |
+| [0003](0003-serialization.md) | Serialization with CBOR | Accepted; crate choice superseded by 0009 |
 | [0004](0004-dependency-policy.md) | Dependency and supply-chain policy | Accepted |
 | [0005](0005-phase-0-toolchain-lints-ci.md) | Phase 0 toolchain, lints and CI choices | Accepted |
 | [0006](0006-cargo-vet-imports.md) | Trusted cargo-vet audit imports | Accepted |
 | [0007](0007-github-account-2fa.md) | GitHub account two-factor authentication | Accepted |
 | [0008](0008-project-name.md) | Project name check | Accepted |
+| [0009](0009-own-cbor-codec.md) | Own minimal CBOR codec instead of ciborium | Accepted |
+| [0010](0010-audit-imports-and-exemptions.md) | More audit imports, trusted libc publisher, tracked exemptions | Accepted |
+| [0011](0011-phase-1a-dependencies.md) | Phase 1a dependencies | Accepted |
+| [0012](0012-phase-1a-implementation.md) | Phase 1a implementation choices | Accepted |
+| [0013](0013-password-normalization.md) | Normalize passwords to Unicode NFC | Accepted |

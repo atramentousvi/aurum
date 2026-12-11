@@ -25,7 +25,7 @@ while IFS= read -r file; do
     if ! head -n 2 -- "$file" | grep -qF -- "$spdx"; then
         fail "missing SPDX header: $file"
     fi
-done < <(git ls-files -- '*.rs' '*.sh' '*.toml' '*.yml' '*.yaml')
+done < <(git ls-files -- '*.rs' '*.sh' '*.py' '*.toml' '*.yml' '*.yaml')
 
 # 2 and 3. Unsafe policy per crate.
 for manifest in crates/*/Cargo.toml; do

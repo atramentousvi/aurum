@@ -1,6 +1,6 @@
 # ADR 0003: Serialization with CBOR
 
-- **Status:** Accepted
+- **Status:** Accepted; the choice of `ciborium` is superseded by ADR 0009
 - **Date:** 2026-12-11
 - **Phase:** 0 (crate is added in Phase 1)
 

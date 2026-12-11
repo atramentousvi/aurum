@@ -2,7 +2,24 @@
 
 //! Vault format, cryptography and data model for Aurum.
 //!
-//! This crate has no user interface and no networking. It is empty until
-//! Phase 1; see `docs/BRIEF.md` for the delivery phases.
+//! This crate has no user interface and no networking. The file format is
+//! specified in `docs/format-v1.md`.
 
 #![forbid(unsafe_code)]
+
+mod cbor;
+pub mod crypto;
+pub mod error;
+pub mod format;
+mod fsio;
+pub mod recovery;
+pub mod secret;
+pub mod state;
+mod test_vector;
+pub mod vault;
+
+pub use error::{Error, Result};
+pub use recovery::RecoveryCode;
+pub use secret::SecretBytes;
+pub use state::{RollbackStatus, StateFile};
+pub use vault::{CreateOptions, OpenMode, Unlock, Vault, calibrate};
