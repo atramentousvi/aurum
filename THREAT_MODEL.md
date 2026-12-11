@@ -1,9 +1,15 @@
 # Aurum threat model
 
-Status: draft, written in Phase 0 before any cryptographic code exists. It
-describes what the design in `docs/BRIEF.md` is meant to achieve. Nothing
-below is implemented yet, and nothing has been independently reviewed. Each
-phase updates this file as mitigations land.
+Status: draft. Written in Phase 0 and updated in Phase 1a. Nothing has
+been independently reviewed. Each phase updates this file as mitigations
+land.
+
+Implemented in Phase 1a (`aurum-core`, `aurum-os`): the vault format,
+Argon2id and HKDF key derivation, password, key-file and recovery slots,
+authenticated header and payload, padding, atomic saves with a backup,
+the advisory write lock, owner-only file permissions on Unix and Windows,
+and rollback detection. Not yet implemented: memory locking, process
+hardening, the clipboard, auto-lock, hardware keys and the helper process.
 
 ## What Aurum protects
 
@@ -95,7 +101,10 @@ Swap files, hibernation images, crash dumps, memory reuse.
 - Release builds abort on panic and do not unwind through secret-holding
   frames.
 
-**Limits.** These are best-effort. Hibernation can write locked pages to
+**Limits.** These are best-effort. As of Phase 1a, secrets are wiped on
+drop, including Argon2's working memory, and buffers that grow wipe their
+old allocation; memory locking and core-dump control are not implemented
+yet. Hibernation can write locked pages to
 disk on some systems. The compiler, allocator, GUI toolkit and OS may make
 copies Aurum cannot reach. In the GUI, a revealed secret passes through
 text-layout buffers that may not zeroize; reveal is opt-in and short. A field
@@ -127,6 +136,9 @@ capture exclusion depends on the OS and is not available everywhere.
 
 **Limits.** Audits reduce risk; they do not remove it. A malicious
 dependency or compiler that slips through runs with full access to secrets.
+As of Phase 1a, most dependencies, including every cryptographic crate, are
+recorded `cargo vet` exemptions: tracked but not yet audited. They must be
+audited or replaced before the Phase 4 gate (ADR 0010).
 
 ### 8. The network
 
