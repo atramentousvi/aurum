@@ -24,8 +24,8 @@ use windows_sys::Win32::Security::{
     TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, MOVEFILE_REPLACE_EXISTING,
-    MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -172,7 +172,9 @@ pub(super) fn create_private_file(path: &Path) -> io::Result<File> {
         CreateFileW(
             path_w.as_ptr(),
             GENERIC_READ | GENERIC_WRITE,
-            FILE_SHARE_READ,
+            // Other handles may open the file, as the advisory lock file
+            // requires; access is still limited to the user by the DACL.
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
             &attrs,
             CREATE_NEW,
             FILE_ATTRIBUTE_NORMAL,
