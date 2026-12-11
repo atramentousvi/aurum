@@ -21,3 +21,4 @@ anything that could not be verified when it was written.
 | [0010](0010-audit-imports-and-exemptions.md) | More audit imports, trusted libc publisher, tracked exemptions | Accepted |
 | [0011](0011-phase-1a-dependencies.md) | Phase 1a dependencies | Accepted |
 | [0012](0012-phase-1a-implementation.md) | Phase 1a implementation choices | Accepted |
+| [0013](0013-password-normalization.md) | Normalize passwords to Unicode NFC | Accepted |

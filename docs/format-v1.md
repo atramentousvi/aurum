@@ -161,7 +161,7 @@ Params:
 KEK derivation:
 
 ```text
-pw_part  = Argon2id(password, salt = kdf.salt, m = kdf.memory_kib,
+pw_part  = Argon2id(NFC(password), salt = kdf.salt, m = kdf.memory_kib,
                     t = kdf.passes, p = kdf.lanes, taglen = 32)
 kf_part  = BLAKE2b-256(entire key file contents)      if parts bit 1
 ikm      = pw_part ‖ kf_part                          (kf_part omitted if absent)
@@ -169,8 +169,11 @@ KEK      = HKDF(salt = params.salt, ikm = ikm,
                 info = "aurum/v1/kek/password", L = 32)
 ```
 
-The password is used as the exact bytes supplied. Unicode normalization is
-decided before Phase 2 (open item). Every part is exactly 32 bytes and the
+The password MUST be valid UTF-8; anything else is refused. `NFC(password)`
+is its Unicode Normalization Form C (Unicode Standard Annex #15), encoded
+as UTF-8. Normalizing means a password typed on systems that compose
+characters differently (for example `é` as U+00E9 or as U+0065 U+0301)
+derives the same key. Every part is exactly 32 bytes and the
 authenticated `parts` field fixes which are present, so the concatenation is
 unambiguous.
 

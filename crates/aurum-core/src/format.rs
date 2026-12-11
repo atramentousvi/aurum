@@ -230,8 +230,25 @@ fn slot_ad(vault_id: &[u8; 16], type_id: u16, params: &[u8]) -> Result<Vec<u8>> 
 }
 
 /// The password factor's 32-byte part (section 6.1).
+///
+/// The password must be UTF-8. It is normalized to Unicode NFC first, so the
+/// same password typed on systems that produce different normalizations
+/// unlocks the same slot (ADR 0013).
 pub(crate) fn password_part(password: &[u8], kdf: &KdfParams) -> Result<Key32> {
-    crypto::argon2id(password, &kdf.salt, kdf.cost)
+    let normalized = normalize_password(password)?;
+    crypto::argon2id(normalized.as_slice(), &kdf.salt, kdf.cost)
+}
+
+/// Unicode NFC of a UTF-8 password, written straight into wiped memory.
+pub(crate) fn normalize_password(password: &[u8]) -> Result<SecretBuf> {
+    use unicode_normalization::UnicodeNormalization;
+    let text = core::str::from_utf8(password).map_err(|_| Error::InvalidPassword)?;
+    let mut out = SecretBuf::with_capacity(password.len().saturating_mul(3).max(16));
+    let mut utf8 = Zeroizing::new([0u8; 4]);
+    for c in text.nfc() {
+        out.extend_from_slice(c.encode_utf8(&mut utf8[..]).as_bytes());
+    }
+    Ok(out)
 }
 
 /// BLAKE2b-256 of a key file's whole contents, streamed through a wiped
@@ -653,6 +670,25 @@ pub(crate) mod tests {
             parts: PasswordParts { key_file: false },
         };
         Slot::wrap(kind, vault_id, kek, vk).unwrap()
+    }
+
+    #[test]
+    fn passwords_are_nfc_normalized() {
+        // U+00E9 (precomposed) and U+0065 U+0301 (decomposed) are the same
+        // text and must give the same bytes; ASCII is unchanged.
+        let pre = normalize_password("caf\u{e9}".as_bytes()).unwrap();
+        let dec = normalize_password("cafe\u{301}".as_bytes()).unwrap();
+        assert_eq!(pre.as_slice(), dec.as_slice());
+        assert_eq!(pre.as_slice(), "caf\u{e9}".as_bytes());
+        // Hangul syllable composed from jamo (U+1100 U+1161 -> U+AC00).
+        let hangul = normalize_password("\u{1100}\u{1161}".as_bytes()).unwrap();
+        assert_eq!(hangul.as_slice(), "\u{ac00}".as_bytes());
+        let ascii = normalize_password(b"correct horse battery staple").unwrap();
+        assert_eq!(ascii.as_slice(), b"correct horse battery staple");
+        assert!(matches!(
+            normalize_password(&[0xff, 0xfe]),
+            Err(Error::InvalidPassword)
+        ));
     }
 
     #[test]

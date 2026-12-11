@@ -344,3 +344,27 @@ fn debug_output_redacts_secrets() {
     assert!(!dbg.contains("TOP-SECRET-VALUE"));
     assert!(dbg.contains("[REDACTED]"));
 }
+
+/// A password typed in decomposed form unlocks a vault created with the
+/// precomposed form (NFC normalization, ADR 0013).
+#[test]
+fn password_normalization_is_applied() {
+    let env = Env::new();
+    let (path, state) = (env.path("v.aurum"), env.state());
+    let pre = "Caf\u{e9} \u{212b}ngstr\u{f6}m".as_bytes(); // includes the Angstrom sign
+    let dec = "Cafe\u{301} A\u{30a}ngstro\u{308}m".as_bytes();
+    let opts = CreateOptions {
+        password: pre,
+        key_file: None,
+        kdf: COST,
+        recovery: false,
+    };
+    let (mut v, _) = Vault::create(&path, &opts).unwrap();
+    v.save(&state).unwrap();
+    drop(v);
+    assert!(Vault::open(&path, &pw(dec), &state, OpenMode::ReadOnly).is_ok());
+    assert!(matches!(
+        Vault::open(&path, &pw(&[0xc3, 0x28]), &state, OpenMode::ReadOnly),
+        Err(Error::InvalidPassword)
+    ));
+}

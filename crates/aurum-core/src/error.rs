@@ -44,6 +44,8 @@ pub enum Error {
     IntegrityFailed,
     /// A new recovery code must be confirmed before the vault is saved.
     RecoveryUnconfirmed,
+    /// A password is not valid UTF-8.
+    InvalidPassword,
 }
 
 impl fmt::Display for Error {
@@ -63,6 +65,7 @@ impl fmt::Display for Error {
             Error::InvalidRecoveryCode => f.write_str("the recovery code is not valid"),
             Error::LastSlot => f.write_str("a vault must keep at least one unlock method"),
             Error::IntegrityFailed => f.write_str("the vault contents failed authentication"),
+            Error::InvalidPassword => f.write_str("the password is not valid UTF-8"),
             Error::RecoveryUnconfirmed => {
                 f.write_str("the new recovery code must be confirmed before saving")
             }

@@ -104,7 +104,8 @@ Swap files, hibernation images, crash dumps, memory reuse.
 **Limits.** These are best-effort. As of Phase 1a, secrets are wiped on
 drop, including Argon2's working memory, and buffers that grow wipe their
 old allocation; memory locking and core-dump control are not implemented
-yet. Hibernation can write locked pages to
+yet. Password normalization (ADR 0013) keeps a few characters at a time
+in an internal buffer that is not wiped. Hibernation can write locked pages to
 disk on some systems. The compiler, allocator, GUI toolkit and OS may make
 copies Aurum cannot reach. In the GUI, a revealed secret passes through
 text-layout buffers that may not zeroize; reveal is opt-in and short. A field
