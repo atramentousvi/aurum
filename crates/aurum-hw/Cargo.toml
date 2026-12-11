@@ -12,3 +12,12 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+# Dependencies are justified in docs/decisions/0014.
+[dependencies]
+zeroize = { version = "1.9.0", default-features = false, features = ["alloc"] }
+sha2 = { version = "0.11.1", default-features = false, optional = true }
+
+[features]
+# The software stand-in used by tests. Never enabled in release builds.
+mock = ["dep:sha2"]
