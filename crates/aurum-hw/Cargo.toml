@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
+[package]
+name = "aurum-hw"
+description = "Aurum hardware unlock factors behind a common trait, with a mock for tests."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

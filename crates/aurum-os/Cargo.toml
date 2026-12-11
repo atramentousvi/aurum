@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
+[package]
+name = "aurum-os"
+description = "Aurum operating-system layer: the only crate permitted to contain unsafe code."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# This crate does not inherit the workspace lint table: the workspace forbids
+# unsafe code outright, and this is the one crate where reviewed unsafe is
+# permitted. Unsafe is still denied by default here; a module that needs it
+# must opt in with a local `#[allow(unsafe_code)]` and justify every block.
+# The clippy restrictions below must stay identical to the workspace table.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"

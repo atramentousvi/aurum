@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
+[workspace]
+resolver = "3"
+members = [
+    "crates/aurum-core",
+    "crates/aurum-os",
+    "crates/aurum-hw",
+    "crates/aurum-cli",
+    "crates/aurum-gui",
+]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+# Minimum supported Rust version. Equal to the pinned toolchain in
+# rust-toolchain.toml; older compilers are not tested.
+rust-version = "1.100"
+license = "GPL-3.0-only"
+repository = "https://github.com/atramentousvi/aurum"
+publish = false
+
+# Lints shared by every crate except aurum-os, which carries its own table
+# because it is the one crate allowed to contain reviewed unsafe code.
+# Test code is exempted from the four clippy restrictions in clippy.toml.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+
+[profile.release]
+panic = "abort"
+overflow-checks = true
+lto = true
+codegen-units = 1
