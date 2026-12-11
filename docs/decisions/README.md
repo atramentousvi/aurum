@@ -16,3 +16,4 @@ anything that could not be verified when it was written.
 | [0005](0005-phase-0-toolchain-lints-ci.md) | Phase 0 toolchain, lints and CI choices | Accepted |
 | [0006](0006-cargo-vet-imports.md) | Trusted cargo-vet audit imports | Accepted |
 | [0007](0007-github-account-2fa.md) | GitHub account two-factor authentication | Accepted |
+| [0008](0008-project-name.md) | Project name check | Accepted |
