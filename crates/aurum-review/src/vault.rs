@@ -831,9 +831,13 @@ pub fn discovery(rec: &mut Recorder) {
 /// The format's reference vectors, computed by the independent Python
 /// implementations in `docs/` and compared with the values the spec prints.
 pub fn format_vectors(rec: &mut Recorder) {
-    let python = ["python3", "python"]
-        .into_iter()
-        .find(|p| rec.have(p, "--version"));
+    let python = (if cfg!(windows) {
+        ["python", "python3"]
+    } else {
+        ["python3", "python"]
+    })
+    .into_iter()
+    .find(|p| rec.have(p, "--version"));
     let Some(python) = python else {
         for (id, f) in [("FMT-VECTOR", "FMT-01"), ("FMT-HW-VECTOR", "FMT-01")] {
             rec.record(

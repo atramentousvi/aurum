@@ -276,7 +276,7 @@ impl Recorder {
         env: &[(&str, &str)],
     ) -> Run {
         let start = Instant::now();
-        let mut command = Command::new(program);
+        let mut command = Command::new(resolve(program));
         command
             .args(args)
             .current_dir(dir)
@@ -375,6 +375,26 @@ impl Recorder {
             "PASSED WHAT RAN; REVIEW NOT COMPLETE"
         }
     }
+}
+
+/// On Windows, `bash` must be Git's, not the WSL launcher in System32,
+/// which the standard library searches before PATH. Elsewhere, and for
+/// other programs, the name is used as given.
+fn resolve(program: &str) -> PathBuf {
+    if cfg!(windows) && program == "bash" {
+        let system = std::env::var_os("SystemRoot").map(PathBuf::from);
+        let found = std::env::var_os("PATH").and_then(|path| {
+            std::env::split_paths(&path)
+                .filter(|d| system.as_ref().is_none_or(|s| !d.starts_with(s)))
+                .filter(|d| !d.to_string_lossy().contains("WindowsApps"))
+                .map(|d| d.join("bash.exe"))
+                .find(|p| p.is_file())
+        });
+        if let Some(p) = found {
+            return p;
+        }
+    }
+    PathBuf::from(program)
 }
 
 fn drain<R: Read + Send + 'static>(mut r: R) -> std::thread::JoinHandle<String> {
