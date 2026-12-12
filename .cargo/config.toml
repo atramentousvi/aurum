@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
+[alias]
+# The review every change gets before a pull request (docs/review.md).
+review = "run -p aurum-review --release --locked --"

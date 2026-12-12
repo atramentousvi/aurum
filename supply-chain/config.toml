@@ -19,6 +19,9 @@ url = "https://raw.githubusercontent.com/mozilla/supply-chain/main/audits.toml"
 [imports.zcash]
 url = "https://raw.githubusercontent.com/zcash/rust-ecosystem/main/supply-chain/audits.toml"
 
+[policy.aurum-review]
+criteria = "safe-to-run"
+
 [[exemptions.aead]]
 version = "0.6.1"
 criteria = "safe-to-deploy"

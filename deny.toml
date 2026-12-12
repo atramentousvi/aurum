@@ -37,6 +37,7 @@ exceptions = [
     { allow = ["GPL-3.0-only"], crate = "aurum-hw" },
     { allow = ["GPL-3.0-only"], crate = "aurum-cli" },
     { allow = ["GPL-3.0-only"], crate = "aurum-gui" },
+    { allow = ["GPL-3.0-only"], crate = "aurum-review" },
 ]
 # Nothing in the allow list is in use while the workspace has no
 # dependencies; that is expected and must not fail the check.

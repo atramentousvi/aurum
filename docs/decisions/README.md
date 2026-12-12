@@ -27,3 +27,4 @@ anything that could not be verified when it was written.
 | [0016](0016-own-hardware-layer-dependencies.md) | Dependencies for Aurum's own hardware layer | Accepted |
 | [0017](0017-windows-webauthn.md) | FIDO2 on Windows through webauthn.dll | Accepted |
 | [0018](0018-yubikey-protocol-source.md) | YubiKey challenge-response protocol and its source | Accepted |
+| [0019](0019-review-harness.md) | A review harness run before every pull request | Accepted |

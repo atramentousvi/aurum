@@ -89,6 +89,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "aurum-review"
+version = "0.0.0"
+dependencies = [
+ "aurum-core",
+ "aurum-hw",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

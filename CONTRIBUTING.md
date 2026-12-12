@@ -71,8 +71,23 @@ Each dependency is attack surface.
   indexing; the lints enforce this. Tests may.
 - Keep commits small. Each one must build and pass CI.
 
-Before opening a pull request, run the commands listed under "Building" in
-the README.
+## Before every pull request: the review
+
+Commit your change, then run the review:
+
+```sh
+cargo review --strict
+```
+
+It drives every feature end to end, runs every check CI runs, checks the
+built programs from outside, and writes a report under `review-results/`.
+Paste its verdict and counts into the pull request template. A pull request
+without a review result, or with a FAIL, is not ready. CI runs the same
+review on Linux and Windows. `docs/review.md` explains the statuses and
+what to do about each.
+
+A new feature comes with its row in `docs/review-matrix.md` and a check in
+`crates/aurum-review` in the same pull request.
 
 ## Reporting vulnerabilities
 
