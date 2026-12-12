@@ -831,13 +831,27 @@ pub fn discovery(rec: &mut Recorder) {
 /// The format's reference vectors, computed by the independent Python
 /// implementations in `docs/` and compared with the values the spec prints.
 pub fn format_vectors(rec: &mut Recorder) {
-    let python = (if cfg!(windows) {
+    // Prefer an interpreter that has the reference scripts' modules; a
+    // machine can have several (CI installs them for one).
+    let candidates = if cfg!(windows) {
         ["python", "python3"]
     } else {
         ["python3", "python"]
-    })
-    .into_iter()
-    .find(|p| rec.have(p, "--version"));
+    };
+    let usable = |p: &&str, args: &[&str]| {
+        std::process::Command::new(p)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    let python = candidates
+        .iter()
+        .find(|p| usable(p, &["-I", "-c", "import argon2, nacl"]))
+        .or_else(|| candidates.iter().find(|p| usable(p, &["--version"])))
+        .copied();
     let Some(python) = python else {
         for (id, f) in [("FMT-VECTOR", "FMT-01"), ("FMT-HW-VECTOR", "FMT-01")] {
             rec.record(
