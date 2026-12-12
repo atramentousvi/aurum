@@ -832,7 +832,10 @@ pub fn discovery(rec: &mut Recorder) {
 /// implementations in `docs/` and compared with the values the spec prints.
 pub fn format_vectors(rec: &mut Recorder) {
     // Prefer an interpreter that has the reference scripts' modules; a
-    // machine can have several (CI installs them for one).
+    // machine can have several (CI installs them for one). `-P` keeps the
+    // script's folder and the working folder off the import path while
+    // still allowing user-installed packages, which `-I` would hide.
+    // It needs Python 3.11 or later.
     let candidates = if cfg!(windows) {
         ["python", "python3"]
     } else {
@@ -849,7 +852,7 @@ pub fn format_vectors(rec: &mut Recorder) {
     };
     let python = candidates
         .iter()
-        .find(|p| usable(p, &["-I", "-c", "import argon2, nacl"]))
+        .find(|p| usable(p, &["-P", "-c", "import argon2, nacl"]))
         .or_else(|| candidates.iter().find(|p| usable(p, &["--version"])))
         .copied();
     let Some(python) = python else {
@@ -888,7 +891,7 @@ pub fn format_vectors(rec: &mut Recorder) {
             "full vault vector reproduced independently",
         ),
     ] {
-        let run = rec.run(python, &["-I", script], &repo, Duration::from_secs(300));
+        let run = rec.run(python, &["-P", script], &repo, Duration::from_secs(300));
         if let Some(module) = run
             .stderr
             .lines()
