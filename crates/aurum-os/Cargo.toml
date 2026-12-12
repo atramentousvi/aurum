@@ -27,6 +27,10 @@ indexing_slicing = "deny"
 undocumented_unsafe_blocks = "deny"
 multiple_unsafe_ops_per_block = "deny"
 
+# libc supplies O_NONBLOCK and O_CLOEXEC for hidraw (ADR 0016).
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = { version = "0.2.189", default-features = false }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",

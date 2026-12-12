@@ -12,3 +12,4 @@
 #![deny(unsafe_code)]
 
 pub mod fs;
+pub mod hid;
