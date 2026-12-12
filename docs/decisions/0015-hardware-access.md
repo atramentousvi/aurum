@@ -1,6 +1,6 @@
 # ADR 0015: How Aurum talks to real security keys
 
-- **Status:** Proposed. Waiting for the owner's choice.
+- **Status:** Accepted (option A)
 - **Date:** 2026-12-11
 - **Phase:** 1b
 
@@ -102,6 +102,11 @@ allows our own HID layer in exactly this case. The protocol surface Aurum
 needs is small: make-credential, get-assertion with `hmac-secret`,
 get-PIN-token and HMAC-SHA1 challenge-response.
 
+## Decision
+
+On 2026-12-12 the owner chose option A: "Go with our own layer, no C
+libraries". The crates this adds are listed in ADR 0016.
+
 ## Sources
 
 - `docs/BRIEF.md`, "Hardware abstraction" and "Known risks".
@@ -120,9 +125,9 @@ get-PIN-token and HMAC-SHA1 challenge-response.
   Windows 10 builds would get `HwError::Unsupported`.
 - Whether `webauthn.dll` accepts the RP ID `aurum.invalid` from a desktop
   application.
-- The CTAPHID and CTAP2 message details for option A. They will be taken
-  from the CTAP 2.1 specification, which could not be fetched in this
-  session (fidoalliance.org is not on the network allow list).
+- The CTAPHID and CTAP2 message details for option A. Update 2026-12-12:
+  checked against the CTAP 2.1 Proposed Standard (2021-06-15) once the
+  owner added fidoalliance.org to the network allow list.
 - The YubiKey HMAC-SHA1 feature-report protocol, for which Yubico's public
   documentation must be found and cited before implementation.
 - Whether common Linux distributions already grant seat users access to
@@ -130,5 +135,4 @@ get-PIN-token and HMAC-SHA1 challenge-response.
 
 ## New dependencies
 
-None yet. Option A would add `p256`, `aes`, `cbc` and `hmac` (all
-RustCrypto, MIT OR Apache-2.0), each with its own line when adopted.
+None in this ADR. ADR 0016 lists the crates option A adds.

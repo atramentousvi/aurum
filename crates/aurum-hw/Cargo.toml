@@ -13,11 +13,24 @@ publish.workspace = true
 [lints]
 workspace = true
 
-# Dependencies are justified in docs/decisions/0014.
+# Dependencies are justified in docs/decisions/0014 and 0016.
 [dependencies]
 zeroize = { version = "1.9.0", default-features = false, features = ["alloc"] }
 sha2 = { version = "0.11.1", default-features = false, optional = true }
+aes = { version = "0.9.4", default-features = false, features = ["zeroize"], optional = true }
+cbc = { version = "0.2.1", default-features = false, features = ["zeroize"], optional = true }
+getrandom = { version = "0.4.3", default-features = false, optional = true }
+hkdf = { version = "0.13.0", default-features = false, optional = true }
+hmac = { version = "0.13.0", default-features = false, optional = true }
+p256 = { version = "0.14.0", default-features = false, features = ["ecdh"], optional = true }
+unicode-normalization = { version = "0.1.26", default-features = false, optional = true }
+
+# The hidraw transport for FIDO2 keys on Linux.
+[target.'cfg(target_os = "linux")'.dependencies]
+aurum-os = { path = "../aurum-os", optional = true }
 
 [features]
 # The software stand-in used by tests. Never enabled in release builds.
 mock = ["dep:sha2"]
+# CTAP 2.1 client for FIDO2 keys with hmac-secret.
+fido2 = ["dep:aes", "dep:cbc", "dep:getrandom", "dep:hkdf", "dep:hmac", "dep:p256", "dep:sha2", "dep:unicode-normalization", "dep:aurum-os"]

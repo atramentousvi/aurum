@@ -23,4 +23,5 @@ anything that could not be verified when it was written.
 | [0012](0012-phase-1a-implementation.md) | Phase 1a implementation choices | Accepted |
 | [0013](0013-password-normalization.md) | Normalize passwords to Unicode NFC | Accepted |
 | [0014](0014-hardware-slots.md) | Hardware key slots and the HardwareFactor trait | Accepted |
-| [0015](0015-hardware-access.md) | How Aurum talks to real security keys | Proposed |
+| [0015](0015-hardware-access.md) | How Aurum talks to real security keys | Accepted (option A) |
+| [0016](0016-own-hardware-layer-dependencies.md) | Dependencies for Aurum's own hardware layer | Accepted |

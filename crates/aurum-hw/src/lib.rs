@@ -25,6 +25,16 @@ use std::time::Duration;
 
 use zeroize::Zeroizing;
 
+#[cfg(feature = "fido2")]
+pub mod ctap;
+#[cfg(feature = "fido2")]
+mod fido2;
+#[cfg(feature = "fido2")]
+pub use fido2::{Fido2Factor, HidBus};
+#[cfg(all(feature = "fido2", target_os = "linux"))]
+mod linux;
+#[cfg(all(feature = "fido2", target_os = "linux"))]
+pub use linux::LinuxHidBus;
 #[cfg(feature = "mock")]
 mod mock;
 #[cfg(feature = "mock")]

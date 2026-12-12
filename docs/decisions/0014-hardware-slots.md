@@ -112,6 +112,11 @@ slot is left to the vendor's tools.
   in this session because fidoalliance.org and w3.org are not on the
   network allow list. They will be checked against the specifications
   before a real FIDO2 implementation is merged.
+  Update 2026-12-12: all three were checked against the CTAP 2.1 Proposed
+  Standard (2021-06-15) and WebAuthn Level 3. The authenticator keeps
+  CredRandomWithUV and CredRandomWithoutUV and picks one by the UV bit; an
+  excluded credential returns CTAP2_ERR_CREDENTIAL_EXCLUDED; credential IDs
+  are at most 1023 bytes.
 - Whether every common authenticator accepts `aurum.invalid` as an RP ID.
   This will be tested by hand with real keys.
 
