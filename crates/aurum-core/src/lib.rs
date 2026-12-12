@@ -16,6 +16,7 @@ pub mod recovery;
 pub mod secret;
 pub mod state;
 mod test_vector;
+pub mod totp;
 pub mod vault;
 
 pub use error::{Error, Result};

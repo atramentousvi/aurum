@@ -51,6 +51,10 @@ pub enum Error {
     Hardware(aurum_hw::HwError),
     /// A hardware-only slot would be the vault's only slot (section 6.7).
     HardwareOnlyNeedsBackup,
+    /// Data the user entered (a TOTP link or secret, generator settings)
+    /// is not valid. The reason is a fixed string and never contains the
+    /// input.
+    InvalidInput(&'static str),
 }
 
 impl fmt::Display for Error {
@@ -75,6 +79,7 @@ impl fmt::Display for Error {
             Error::HardwareOnlyNeedsBackup => f.write_str(
                 "a hardware-only unlock method needs another unlock method or a recovery code",
             ),
+            Error::InvalidInput(why) => write!(f, "invalid input: {why}"),
             Error::RecoveryUnconfirmed => {
                 f.write_str("the new recovery code must be confirmed before saving")
             }
