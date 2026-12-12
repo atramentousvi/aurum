@@ -64,6 +64,13 @@ cargo audit
 cargo vet --locked
 ```
 
+All of these, and an end-to-end review of every feature, run with one
+command, which every pull request needs (see `docs/review.md`):
+
+```sh
+cargo review --strict
+```
+
 ## Security keys on Linux
 
 Aurum talks to FIDO2 security keys and YubiKeys directly through
