@@ -8,6 +8,7 @@ members = [
     "crates/aurum-hw",
     "crates/aurum-cli",
     "crates/aurum-gui",
+    "crates/aurum-review",
 ]
 
 [workspace.package]
