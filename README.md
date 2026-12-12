@@ -66,8 +66,9 @@ cargo vet --locked
 
 ## Security keys on Linux
 
-Aurum talks to FIDO2 security keys directly through `/dev/hidraw*`. On
-Windows it uses the system's WebAuthn service and needs no setup.
+Aurum talks to FIDO2 security keys and YubiKeys directly through
+`/dev/hidraw*`. On Windows, FIDO2 uses the system's WebAuthn service and
+needs no setup.
 
 On Linux your user needs read and write access to the key's hidraw node.
 Since systemd 244, udev identifies FIDO keys by their HID report descriptor
@@ -88,6 +89,17 @@ sudo udevadm control --reload-rules
 
 The rule gives the user at the active local seat access to security keys
 only, not to other HID devices such as keyboards.
+
+YubiKey challenge-response uses the YubiKey's keyboard interface, which
+udev does not mark as a security token. To let Aurum use it, add
+`/etc/udev/rules.d/70-aurum-yubikey.rules`:
+
+```
+ACTION!="remove", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1050", TAG+="uaccess"
+```
+
+This covers every HID interface of Yubico devices (vendor ID 1050),
+including the keyboard interface that types one-time passwords.
 
 ## Security
 

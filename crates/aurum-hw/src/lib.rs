@@ -31,7 +31,7 @@ pub mod ctap;
 mod fido2;
 #[cfg(feature = "fido2")]
 pub use fido2::{Fido2Factor, HidBus};
-#[cfg(all(feature = "fido2", target_os = "linux"))]
+#[cfg(all(any(feature = "fido2", feature = "yubikey"), target_os = "linux"))]
 mod linux;
 #[cfg(all(feature = "fido2", target_os = "linux"))]
 pub use linux::LinuxHidBus;
@@ -39,6 +39,12 @@ pub use linux::LinuxHidBus;
 mod windows;
 #[cfg(all(feature = "fido2", windows))]
 pub use windows::WebAuthnFactor;
+#[cfg(feature = "yubikey")]
+mod otp;
+#[cfg(all(feature = "yubikey", target_os = "linux"))]
+pub use linux::LinuxOtpBus;
+#[cfg(feature = "yubikey")]
+pub use otp::{FeatureDevice, OtpBus, YubiKeyFactor};
 #[cfg(feature = "mock")]
 mod mock;
 #[cfg(feature = "mock")]

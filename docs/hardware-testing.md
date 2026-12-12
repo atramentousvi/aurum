@@ -7,7 +7,8 @@ Record the date, operating system, key model and firmware, and the result
 of each step in the release notes.
 
 FIDO2 uses Aurum's own CTAP 2.1 client over hidraw on Linux (ADR 0016) and
-`webauthn.dll` on Windows (ADR 0017). YubiKey HMAC-SHA1 is not built yet.
+`webauthn.dll` on Windows (ADR 0017). YubiKey HMAC-SHA1 uses Aurum's own
+feature-report protocol (ADR 0018).
 
 ## FIDO2 hmac-secret
 
@@ -45,3 +46,8 @@ FIDO2 uses Aurum's own CTAP 2.1 client over hidraw on Linux (ADR 0016) and
    "the security key does not support this unlock method".
 5. Enroll two keys. Unlock with each alone. With the second key, expect a
    touch for each YubiKey slot until the right one is found.
+6. Once the command-line app exists, compare a slot's response with
+   Yubico's tool: `ykchalresp -2 -x` with the 32-byte challenge in hex
+   must print the same 20 bytes.
+7. Test a YubiKey with firmware older than 3.0 if one is available, and a
+   slot programmed for variable-length challenges.
