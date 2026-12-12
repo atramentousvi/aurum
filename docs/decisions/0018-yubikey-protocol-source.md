@@ -35,8 +35,12 @@ reading it: "Yes read it".
     A reply is accepted only as 9 bytes: the report number 0, then the
     report. This layout comes from the kernel's `hidraw.rst` and
     `usbhid_get_raw_report`.
-  - On Windows the report goes through `HidD_SetFeature` and
-    `HidD_GetFeature`, which comes in a later commit.
+  - On Windows the device is found with the SetupAPI HID interface
+    list. It is opened for writing only, with read and write shared,
+    because Windows keeps keyboards open for itself; `ykcore_windows.c`
+    opens it the same way. `HidD_GetAttributes` and `HidP_GetCaps` must
+    report vendor 0x1050, a keyboard usage and a 9-byte feature report.
+    The report goes through `HidD_SetFeature` and `HidD_GetFeature`.
 - **Frame.** A frame is the 64-byte payload, the command byte, CRC-16
   (polynomial 0x8408 reflected, initial value 0xFFFF; little-endian), and
   3 zero bytes.
@@ -72,6 +76,11 @@ reading it: "Yes read it".
 ## Sources
 
 - The Yubico files listed above (github.com/Yubico).
+- Microsoft documentation for `SetupDiGetClassDevsW`,
+  `SetupDiEnumDeviceInterfaces`, `SetupDiGetDeviceInterfaceDetailW`,
+  `HidD_GetHidGuid`, `HidD_GetAttributes`, `HidP_GetCaps`,
+  `HidD_GetFeature` and `HidD_SetFeature`, and the `windows-sys` 0.61.2
+  bindings.
 - Linux `include/uapi/linux/hidraw.h`,
   `Documentation/hid/hidraw.rst` and `drivers/hid/usbhid/hid-core.c`.
 - The `libc` 0.2.189 documentation for `_IOWR` and `ioctl`.
@@ -81,9 +90,11 @@ reading it: "Yes read it".
 
 ## Consequences
 
-- YubiKey challenge-response works on Linux with no vendor library.
+- YubiKey challenge-response works on Linux and Windows with no vendor
+  library.
 - The `yubikey` feature adds no new crate.
-- `aurum-os` gains one small `unsafe` module for the two ioctls.
+- `aurum-os` gains two small `unsafe` modules: the Linux ioctls, and the
+  Windows SetupAPI and HID calls.
 - On Linux the keyboard hidraw node is often root-only. The README gives a
   udev rule.
 
@@ -92,6 +103,9 @@ reading it: "Yes read it".
 - Behaviour on real YubiKeys of each generation: firmware before 2.1, and
   the timing of touch-required slots. Manual tests are in
   `docs/hardware-testing.md`.
+- That the write-only open works for feature reports on current Windows
+  10 and 11 releases. It is what Yubico's tool does, but it has not been
+  run here.
 - Whether every YubiKey firmware gives the same status-byte sequence as
   `ykcore.c` expects. The code follows `ykcore.c` exactly where it can,
   and fails closed otherwise.
@@ -99,4 +113,6 @@ reading it: "Yes read it".
 ## New dependencies
 
 None. The `yubikey` feature uses `getrandom` and `zeroize`, already in the
-tree, and `libc`, already a dependency of `aurum-os` on Linux.
+tree, `libc`, already a dependency of `aurum-os` on Linux, and two more
+`windows-sys` features (`Win32_Devices_DeviceAndDriverInstallation`,
+`Win32_Devices_HumanInterfaceDevice`).

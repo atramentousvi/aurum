@@ -43,8 +43,12 @@ pub use windows::WebAuthnFactor;
 mod otp;
 #[cfg(all(feature = "yubikey", target_os = "linux"))]
 pub use linux::LinuxOtpBus;
+#[cfg(all(feature = "yubikey", windows))]
+mod windows_otp;
 #[cfg(feature = "yubikey")]
 pub use otp::{FeatureDevice, OtpBus, YubiKeyFactor};
+#[cfg(all(feature = "yubikey", windows))]
+pub use windows_otp::WindowsOtpBus;
 #[cfg(feature = "mock")]
 mod mock;
 #[cfg(feature = "mock")]
