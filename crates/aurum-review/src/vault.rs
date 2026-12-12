@@ -849,6 +849,14 @@ pub fn format_vectors(rec: &mut Recorder) {
     let spec = fs::read_to_string(rec.repo.join("docs/format-v1.md"))
         .unwrap_or_default()
         .replace(char::is_whitespace, "");
+    let vector: String = fs::read_to_string(
+        rec.repo
+            .join("crates/aurum-core/tests/data/format-v1-vector.hex"),
+    )
+    .unwrap_or_default()
+    .chars()
+    .filter(char::is_ascii_hexdigit)
+    .collect();
     let repo = rec.repo.clone();
     for (id, script, title) in [
         (
@@ -891,17 +899,33 @@ pub fn format_vectors(rec: &mut Recorder) {
             );
             continue;
         }
-        // Every long hex value the script prints must appear in the spec.
-        let values: Vec<&str> = run
-            .stdout
-            .split_whitespace()
+        // Named values ("NAME hex", "name: hex") must appear in the spec.
+        // Lines of bare hex are the vault file itself, which must equal the
+        // file the spec points to, byte for byte.
+        // The full script prints its intermediate values to standard error.
+        let output = run.both();
+        let named: Vec<&str> = output
+            .lines()
+            .filter(|l| !is_hex(l.trim()))
+            .flat_map(str::split_whitespace)
             .filter(|w| w.len() >= 32 && w.chars().all(|c| c.is_ascii_hexdigit()))
             .collect();
-        let missing: Vec<&&str> = values.iter().filter(|v| !spec.contains(**v)).collect();
-        let status = if !values.is_empty() && missing.is_empty() {
+        let file: String = run.stdout.lines().filter(|l| is_hex(l.trim())).collect();
+        let missing = named.iter().filter(|v| !spec.contains(**v)).count();
+        let file_ok = file.is_empty() || file == vector;
+        let status = if !named.is_empty() && missing == 0 && file_ok {
             Status::Pass
         } else {
             Status::Fail
+        };
+        let file_note = if file.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "; the {}-byte file {} the documented vector",
+                file.len() / 2,
+                if file_ok { "matches" } else { "does not match" }
+            )
         };
         rec.record_with(
             id,
@@ -909,13 +933,16 @@ pub fn format_vectors(rec: &mut Recorder) {
             &["FMT-01"],
             status,
             format!(
-                "{} values printed, {} not in docs/format-v1.md",
-                values.len(),
-                missing.len()
+                "{} named values, {missing} not in docs/format-v1.md{file_note}",
+                named.len()
             ),
             vec![run.transcript],
         );
     }
+}
+
+fn is_hex(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 /// Deterministic mutations of a valid vault, opened by a child process so a

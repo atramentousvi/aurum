@@ -502,11 +502,22 @@ pub fn offline(rec: &mut Recorder) {
     let exe = std::env::consts::EXE_SUFFIX;
     let built = rec.run(
         "cargo",
-        &["build", "--release", "--locked", "-p", "aurum-cli"],
+        &[
+            "build",
+            "--release",
+            "--locked",
+            "-p",
+            "aurum-cli",
+            "-p",
+            "aurum-gui",
+        ],
         &rec.repo.clone(),
         Duration::from_secs(1800),
     );
-    let mut bins = vec![release.join(format!("aurum-cli{exe}"))];
+    let mut bins = vec![
+        release.join(format!("aurum{exe}")),
+        release.join(format!("aurum-gui{exe}")),
+    ];
     if let Ok(me) = std::env::current_exe() {
         bins.push(me);
     }
