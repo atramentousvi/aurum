@@ -35,6 +35,8 @@ libc = { version = "0.2.189", default-features = false }
 [target.'cfg(windows)'.dependencies]
 zeroize = { version = "1.9.0", default-features = false }
 windows-sys = { version = "0.61.2", features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_HumanInterfaceDevice",
     "Win32_Foundation",
     "Win32_Networking_WindowsWebServices",
     "Win32_Security",

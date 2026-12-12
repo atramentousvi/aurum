@@ -7,13 +7,21 @@
 //! descriptor declares usage page 0xF1D0, usage 0x01 (CTAP 2.1 section
 //! 11.2.8.2). Reports are exchanged with plain reads and writes. The YubiKey
 //! OTP interface is a Yubico keyboard interface; it speaks through feature
-//! reports, which need the hidraw ioctls in `linux/feature.rs`, the one
-//! part of this module that uses `unsafe`.
+//! reports, which need the hidraw ioctls in `linux/feature.rs`.
+//!
+//! On Windows only the YubiKey OTP interface is reached here
+//! (`windows.rs`), through SetupAPI and the HID client functions; FIDO2
+//! goes through `crate::webauthn`. Those two files and `linux/feature.rs`
+//! are the parts of this module that use `unsafe`.
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::{HidRaw, list_fido_devices, list_yubikey_otp_devices};
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::{HidFeature, list_yubikey_otp_devices};
 
 /// FIDO Alliance HID usage page (CTAP 2.1 section 11.2.8.2).
 pub const FIDO_USAGE_PAGE: u32 = 0xF1D0;
