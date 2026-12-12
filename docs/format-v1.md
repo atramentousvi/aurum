@@ -2,8 +2,7 @@
 
 Status: **draft**, implemented in Phase 1a. The format is not frozen until the 1.0 release. Until
 then it may change without a version bump, because no real vault exists.
-The vault body (section 7) is provisional until Phase 1c defines the entry
-model.
+The vault body (section 7) was defined in Phase 1c.
 
 This document is the source of truth for the file layout. The
 implementation in `aurum-core` follows it, and the test vector in section 13
@@ -311,18 +310,122 @@ hw_part      = 2bcb89467dbbeebde638d22cf5396a59467a0765d137db7d8a65030b3b994177
 KEK          = 17d5272fddfa906f649a2cfa5f6daef985fb565f102ef0a4259e7547403b3373
 ```
 
-## 7. Vault body (provisional)
+## 7. Vault body
 
-The plaintext body is one CBOR map:
+The plaintext body is one CBOR map. All timestamps, groups, entries,
+attachments and vault settings live here, encrypted; none are in the
+header.
 
 | Key | Field | Type | Notes |
 | --- | --- | --- | --- |
 | 1 | body_version | uint | **1** |
 | 2 | save_counter | uint (u64) | 0 for a vault not yet saved; every save adds exactly 1, so the first file written holds 1 |
 | 3 | save_id | bstr (16) | `random(16)` on every save |
-| 4 | data | bstr | Placeholder content for Phase 1a. Phase 1c replaces it with the entry model (groups, entries, history, settings). |
+| 4 | settings | map | section 7.1 |
+| 5 | groups | array of map | section 7.2; 2 to 10 000 |
+| 6 | entries | array of map | section 7.3; 0 to 100 000 |
 
-All timestamps, entries, groups, attachments and settings live in the body.
+Types used below:
+
+- **id**: bstr (16), a UUID version 4 (RFC 9562 section 5.4): the high
+  4 bits of byte 6 are `0100` and the high 2 bits of byte 8 are `10`. The
+  other 122 bits are `random`. A reader MUST reject an id without those
+  bits.
+- **time**: uint, whole seconds since 1970-01-01T00:00:00Z.
+- **text**: tstr of at most 1 MiB (1 048 576 bytes) unless stated.
+
+### 7.1 Settings
+
+| Key | Field | Type | Notes |
+| --- | --- | --- | --- |
+| 1 | name | text | at most 256 bytes; may be empty |
+| 2 | history_max | uint | 0 to 100; default 10 |
+| 3 | root | id | the root group |
+| 4 | recycle_bin | id | the recycle bin group |
+
+### 7.2 Group
+
+| Key | Field | Type | Notes |
+| --- | --- | --- | --- |
+| 1 | id | id | |
+| 2 | parent | bstr (0 or 16) | empty for the root, otherwise an id |
+| 3 | name | text | at most 64 KiB |
+| 4 | notes | text | |
+| 5 | created | time | |
+| 6 | modified | time | |
+
+A reader MUST reject the body unless all of these hold:
+
+- Group ids are unique.
+- `settings.root` names a group whose `parent` is empty, and it is the only
+  such group.
+- `settings.recycle_bin` names a different group whose parent is the root.
+- Every other `parent` names an existing group, and following parents from
+  any group reaches the root in at most 64 steps (so there are no cycles).
+
+### 7.3 Entry
+
+| Key | Field | Type | Notes |
+| --- | --- | --- | --- |
+| 1 | id | id | |
+| 2 | group | id | an existing group |
+| 3 | title | text | at most 64 KiB |
+| 4 | username | text | at most 64 KiB |
+| 5 | password | text | |
+| 6 | url | text | at most 64 KiB |
+| 7 | notes | text | |
+| 8 | tags | array of text | at most 64; each at most 256 bytes |
+| 9 | fields | array of map | at most 256; section 7.4 |
+| 10 | attachments | array of map | at most 64; section 7.5 |
+| 11 | totp | array of map | 0 or 1; section 7.6 |
+| 12 | ssh_key | array of map | 0 or 1; section 7.7 |
+| 13 | expires | time | 0 means never |
+| 14 | created | time | |
+| 15 | modified | time | |
+| 16 | history | array of map | previous versions, oldest first; at most `settings.history_max` |
+
+Entry ids are unique. Each history item is an entry map (this table) whose
+`id` equals the entry's own and whose `history` is empty; its `group` names
+an existing group. An entry is in the recycle bin when its group is the
+recycle bin or a group below it.
+
+### 7.4 Custom field
+
+| Key | Field | Type | Notes |
+| --- | --- | --- | --- |
+| 1 | name | text | at most 64 KiB |
+| 2 | value | text | |
+| 3 | protected | bool | hidden by default in the apps |
+
+### 7.5 Attachment
+
+| Key | Field | Type | Notes |
+| --- | --- | --- | --- |
+| 1 | name | text | at most 64 KiB |
+| 2 | data | bstr | at most 10 MiB (10 485 760 bytes) |
+
+### 7.6 TOTP
+
+| Key | Field | Type | Notes |
+| --- | --- | --- | --- |
+| 1 | secret | bstr | 1 to 256 bytes |
+| 2 | algorithm | uint | 1 HMAC-SHA-1, 2 HMAC-SHA-256, 3 HMAC-SHA-512 |
+| 3 | digits | uint | 6 or 8 |
+| 4 | period | uint | 1 to 86 400 seconds |
+
+### 7.7 SSH key
+
+| Key | Field | Type | Notes |
+| --- | --- | --- | --- |
+| 1 | private_key | bstr | the key file as given, at most 64 KiB |
+| 2 | public_key | text | at most 64 KiB; may be empty |
+| 3 | comment | text | at most 64 KiB |
+| 4 | passphrase | bstr | at most 1 KiB; empty means none |
+| 5 | add_to_agent | bool | |
+| 6 | confirm_on_use | bool | |
+
+The key's fingerprint is computed from the key when needed and is not
+stored.
 
 ## 8. Padding (scheme 1)
 
@@ -365,6 +468,12 @@ A writer MUST draw a fresh `payload_nonce` for every save.
 | Header | 64 KiB |
 | Slots per vault | 32 |
 | FIDO2 credential ID | 1023 bytes |
+| Groups | 10 000 |
+| Entries | 100 000 |
+| Text string in the body | 1 MiB (section 7 sets lower limits for some) |
+| Attachment | 10 MiB |
+| History versions per entry | 100 |
+| Group depth | 64 |
 
 ## 11. Local rollback state file
 
@@ -424,7 +533,17 @@ A complete file built from the fixed inputs below. `seq(n, s)` means the
 | recovery secret | `seq(20, 0xA0)` |
 | slot 2 salt, nonce | `seq(32, 0xC0)`, `seq(24, 0xE0)` |
 | payload_nonce | `seq(24, 0x30)` |
-| body | save_counter 1, save_id `seq(16, 0xF0)`, data ASCII `hello, vault` |
+| body | save_counter 1, save_id `seq(16, 0xF0)`, and the model below |
+
+`uuid4(b)` is `b` with byte 6 set to `(b[6] & 0x0F) | 0x40` and byte 8 to
+`(b[8] & 0x3F) | 0x80`. Every time is 1 700 000 000.
+
+| Model | Value |
+| --- | --- |
+| settings | name `Test vault`, history_max 10, root R, recycle_bin B |
+| group R | `uuid4(seq(16, 0x50))`, no parent, name `Vault`, notes empty |
+| group B | `uuid4(seq(16, 0x70))`, parent R, name `Recycle bin`, notes empty |
+| entry | `uuid4(seq(16, 0x90))`, group R, title `Example`, username `alice`, password `hunter2`, url `https://example.com`, notes empty, tags [`demo`], one field (name `PIN`, value `1234`, protected), no attachments, TOTP (secret ASCII `12345678901234567890`, algorithm 1, digits 6, period 30), no SSH key, expires 0, no history |
 
 Intermediate values:
 

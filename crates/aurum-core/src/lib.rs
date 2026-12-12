@@ -13,6 +13,7 @@ pub mod error;
 pub mod format;
 mod fsio;
 pub mod generator;
+pub mod model;
 pub mod recovery;
 pub mod secret;
 pub mod state;

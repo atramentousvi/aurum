@@ -755,20 +755,6 @@ pub const PLANNED: &[(&str, &str, &str, &str)] = &[
         "desktop app: keyboard-only use and screen-reader labels",
         "Phase 3",
     ),
-    ("ENT-01", "planned", "entry model with history", "Phase 1c"),
-    (
-        "ENT-02",
-        "planned",
-        "TOTP codes (RFC 6238 vectors)",
-        "Phase 1c",
-    ),
-    ("ENT-03", "planned", "SSH key data in entries", "Phase 1c"),
-    (
-        "ENT-04",
-        "planned",
-        "password and passphrase generator",
-        "Phase 1c",
-    ),
     (
         "HRD-01",
         "planned",

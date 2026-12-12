@@ -25,6 +25,8 @@ def head(major, arg):
 def uint(v): return head(0, v)
 def bstr(b): return head(2, len(b)) + b
 def arr(items): return head(4, len(items)) + b"".join(items)
+def tstr(t): b = t.encode("utf-8"); return head(3, len(b)) + b
+def cbool(v): return b"\xf5" if v else b"\xf4"
 def cmap(pairs):  # pairs: list of (int key, encoded value), keys increasing
     keys = [k for k, _ in pairs]; assert keys == sorted(set(keys))
     return head(5, len(pairs)) + b"".join(uint(k) + v for k, v in pairs)
@@ -52,7 +54,16 @@ key_file = b"aurum key file\n"
 pw_salt, pw_nonce = seq(32, 0x60), seq(24, 0x80)
 rec_secret, rec_salt, rec_nonce = seq(20, 0xA0), seq(32, 0xC0), seq(24, 0xE0)
 payload_nonce = seq(24, 0x30)
-save_counter, save_id, data = 1, seq(16, 0xF0), b"hello, vault"
+save_counter, save_id = 1, seq(16, 0xF0)
+
+def uuid4(b):
+    b = bytearray(b)
+    b[6] = (b[6] & 0x0F) | 0x40
+    b[8] = (b[8] & 0x3F) | 0x80
+    return bytes(b)
+
+T = 1_700_000_000
+root_id, bin_id, entry_id = uuid4(seq(16, 0x50)), uuid4(seq(16, 0x70)), uuid4(seq(16, 0x90))
 
 def slot(type_id, params, kek, nonce):
     # Section 6.4
@@ -82,7 +93,30 @@ header = cmap([
 prefix = MAGIC + struct.pack(">HHI", VERSION, 0, len(header))
 
 # Body (section 7) and padding (section 8)
-body = cmap([(1, uint(1)), (2, uint(save_counter)), (3, bstr(save_id)), (4, bstr(data))])
+def group(gid, parent, name):
+    return cmap([(1, bstr(gid)), (2, bstr(parent)), (3, tstr(name)), (4, tstr("")), (5, uint(T)), (6, uint(T))])
+
+settings = cmap([(1, tstr("Test vault")), (2, uint(10)), (3, bstr(root_id)), (4, bstr(bin_id))])
+groups = arr([group(root_id, b"", "Vault"), group(bin_id, root_id, "Recycle bin")])
+entry = cmap([
+    (1, bstr(entry_id)),
+    (2, bstr(root_id)),
+    (3, tstr("Example")),
+    (4, tstr("alice")),
+    (5, tstr("hunter2")),
+    (6, tstr("https://example.com")),
+    (7, tstr("")),
+    (8, arr([tstr("demo")])),
+    (9, arr([cmap([(1, tstr("PIN")), (2, tstr("1234")), (3, cbool(True))])])),
+    (10, arr([])),
+    (11, arr([cmap([(1, bstr(b"12345678901234567890")), (2, uint(1)), (3, uint(6)), (4, uint(30))])])),
+    (12, arr([])),
+    (13, uint(0)),
+    (14, uint(T)),
+    (15, uint(T)),
+    (16, arr([])),
+])
+body = cmap([(1, uint(1)), (2, uint(save_counter)), (3, bstr(save_id)), (4, settings), (5, groups), (6, arr([entry]))])
 pt = struct.pack(">Q", len(body)) + body
 pt += b"\x00" * ((-len(pt)) % 4096)
 assert len(pt) % 4096 == 0

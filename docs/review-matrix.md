@@ -24,7 +24,7 @@ When you add a feature, add its row here and its check in
 | VLT-09 | Advisory lock: one writer at a time | brief: Files |
 | VLT-10 | Rollback detected; vault opens read-only | brief: rollback counter |
 | VLT-11 | Slots: add, change password, last slot kept | format-v1 §6 |
-| VLT-12 | No secret in the vault, backup or state file | brief: Memory |
+| VLT-12 | No secret (including any entry field) in the vault, backup or state file | brief: Memory |
 | VLT-13 | No secret in `Debug` output | brief: Memory |
 | VLT-14 | Hostile files refused without a crash | brief: Parsers |
 | FMT-01 | Reference vectors reproduced independently | format-v1 §8, docs/*.py |
@@ -32,6 +32,10 @@ When you add a feature, add its row here and its check in
 | HW-01 | FIDO2 hmac-secret slots (mock key) | ADR 0014 |
 | HW-02 | YubiKey HMAC-SHA1 slots (mock key) | ADR 0014, ADR 0018 |
 | HW-03 | Security key discovery on this system | ADR 0015 to 0018 |
+| ENT-01 | Groups, entries, history, recycle bin; search skips secrets | brief: Phase 1c; format-v1 §7; ADR 0022 |
+| ENT-02 | TOTP codes and otpauth links | RFC 6238 App. B; RFC 4648; ADR 0020 |
+| ENT-03 | SSH key data kept exactly; size limit | brief: Phase 1c; ADR 0022 |
+| ENT-04 | Password and passphrase generator | brief: Phase 1c; ADR 0021 |
 
 ## Front end
 
@@ -53,10 +57,6 @@ When you add a feature, add its row here and its check in
 
 | ID | Feature | Source |
 |---|---|---|
-| ENT-01 | Entry model with history | brief: Phase 1c |
-| ENT-02 | TOTP | brief: Phase 1c; RFC 6238 |
-| ENT-03 | SSH key data | brief: Phase 1c |
-| ENT-04 | Generator | brief: Phase 1c |
 | HRD-01 | Fuzzing | brief: Phase 4 |
 | HRD-02 | Memory locking, core dumps, capture protection | brief: Phase 4 |
 | HRD-03 | Process split and sandboxing | brief: Phase 4 |

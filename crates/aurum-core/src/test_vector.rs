@@ -10,7 +10,9 @@
 
 use crate::crypto::{Argon2Cost, Key32};
 use crate::format::{self, Body, Header, KdfParams, PasswordParts, Slot, SlotKind};
+use crate::model::{EntryData, Field, Id, Model, Text};
 use crate::secret::SecretBytes;
+use crate::totp::{Algorithm, Totp};
 
 fn seq<const N: usize>(start: u8) -> [u8; N] {
     core::array::from_fn(|i| start.wrapping_add(i as u8))
@@ -18,7 +20,43 @@ fn seq<const N: usize>(start: u8) -> [u8; N] {
 
 pub(crate) const PASSWORD: &[u8] = b"correct horse battery staple";
 pub(crate) const KEY_FILE: &[u8] = b"aurum key file\n";
-pub(crate) const DATA: &[u8] = b"hello, vault";
+const TIME: u64 = 1_700_000_000;
+
+fn entry_id() -> Id {
+    Id::with_v4_bits(seq::<16>(0x90))
+}
+
+/// The documented model (section 13).
+pub(crate) fn model() -> Model {
+    let root = Id::with_v4_bits(seq::<16>(0x50));
+    let bin = Id::with_v4_bits(seq::<16>(0x70));
+    let mut m = Model::with_ids(root, bin, TIME);
+    m.set_name("Test vault").unwrap();
+    let data = EntryData {
+        title: Text::new("Example"),
+        username: Text::new("alice"),
+        password: Text::new("hunter2"),
+        url: Text::new("https://example.com"),
+        tags: vec![Text::new("demo")],
+        fields: vec![Field {
+            name: Text::new("PIN"),
+            value: Text::new("1234"),
+            protected: true,
+        }],
+        totp: Some(
+            Totp::new(
+                SecretBytes::copy_from(b"12345678901234567890"),
+                Algorithm::Sha1,
+                6,
+                30,
+            )
+            .unwrap(),
+        ),
+        ..EntryData::default()
+    };
+    m.add_entry_with_id(entry_id(), root, data, TIME).unwrap();
+    m
+}
 
 /// Builds the vector file from its documented inputs.
 pub(crate) fn build() -> Vec<u8> {
@@ -70,7 +108,7 @@ pub(crate) fn build() -> Vec<u8> {
     let body = Body {
         save_counter: 1,
         save_id: seq::<16>(0xF0),
-        data: SecretBytes::copy_from(DATA),
+        model: model(),
     };
     format::seal(&header, &vault_key, &body).unwrap()
 }
@@ -105,10 +143,14 @@ fn documented_vector_opens_with_each_factor() {
             &format::password_kek(&salt, &pw, Some(&kf)).unwrap(),
         )
         .unwrap();
-    assert_eq!(
-        format::open_payload(&parsed, &vk).unwrap().data.expose(),
-        DATA
-    );
+    let body = format::open_payload(&parsed, &vk).unwrap();
+    assert_eq!(body.save_counter, 1);
+    assert_eq!(body.model.name().as_str(), "Test vault");
+    let e = body.model.entry(entry_id()).unwrap();
+    assert_eq!(e.data().password.as_str(), "hunter2");
+    assert_eq!(e.data().fields[0].value.as_str(), "1234");
+    let totp = e.data().totp.as_ref().unwrap();
+    assert_eq!(totp.code_at(59).unwrap().as_str(), "287082");
 
     let SlotKind::Recovery { salt } = h.slots[1].kind else {
         panic!()

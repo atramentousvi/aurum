@@ -11,6 +11,7 @@ use zeroize::Zeroizing;
 use crate::cbor::{Reader, Writer};
 use crate::crypto::{self, Argon2Cost, Key32};
 use crate::error::{Error, Result};
+use crate::model::Model;
 use crate::secret::{SecretBuf, SecretBytes};
 
 /// File magic (section 3).
@@ -647,36 +648,35 @@ fn read_u32(r: &mut Reader<'_>) -> Result<u32> {
     u32::try_from(r.uint()?).map_err(|_| Error::Malformed("integer out of range"))
 }
 
-/// The decrypted vault body (section 7, provisional).
+/// The decrypted vault body (section 7).
 #[derive(Debug)]
 pub struct Body {
     /// Monotonic save counter.
     pub save_counter: u64,
     /// Random identifier of the save that produced this body.
     pub save_id: [u8; 16],
-    /// Placeholder content until Phase 1c.
-    pub data: SecretBytes,
+    /// Settings, groups and entries.
+    pub model: Model,
 }
 
 impl Body {
     fn encode(&self) -> SecretBuf {
-        let mut out = SecretBuf::with_capacity(64 + self.data.len());
+        let mut out = SecretBuf::with_capacity(PAD_BLOCK);
         let mut w = Writer::new(&mut out);
-        w.map(4);
+        w.map(6);
         w.uint(1);
         w.uint(BODY_VERSION);
         w.uint(2);
         w.uint(self.save_counter);
         w.uint(3);
         w.bytes(&self.save_id);
-        w.uint(4);
-        w.bytes(self.data.expose());
+        self.model.encode(&mut w);
         out
     }
 
     fn decode(bytes: &[u8]) -> Result<Self> {
         let mut r = Reader::new(bytes);
-        r.map_exact(4)?;
+        r.map_exact(6)?;
         r.key(1)?;
         if r.uint()? != BODY_VERSION {
             return Err(Error::Malformed("unknown body version"));
@@ -685,13 +685,12 @@ impl Body {
         let save_counter = r.uint()?;
         r.key(3)?;
         let save_id = r.bytes_exact::<16>()?;
-        r.key(4)?;
-        let data = SecretBytes::copy_from(r.bytes()?);
+        let model = Model::decode(&mut r)?;
         r.finish()?;
         Ok(Self {
             save_counter,
             save_id,
-            data,
+            model,
         })
     }
 }
@@ -1215,7 +1214,7 @@ pub(crate) mod tests {
         let body = Body {
             save_counter: 5,
             save_id: [3u8; 16],
-            data: SecretBytes::copy_from(b"hello"),
+            model: Model::new(1_700_000_000).unwrap(),
         };
         (seal(&h, &vk, &body).unwrap(), vk)
     }
@@ -1228,7 +1227,7 @@ pub(crate) mod tests {
         let body = open_payload(&p, &vk).unwrap();
         assert_eq!(body.save_counter, 5);
         assert_eq!(body.save_id, [3u8; 16]);
-        assert_eq!(body.data.expose(), b"hello");
+        assert_eq!(body.model.groups().len(), 2);
     }
 
     /// Flipping any single bit anywhere in the file must make it fail to

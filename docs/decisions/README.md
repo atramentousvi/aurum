@@ -30,3 +30,4 @@ anything that could not be verified when it was written.
 | [0019](0019-review-harness.md) | A review harness run before every pull request | Accepted |
 | [0020](0020-totp.md) | TOTP codes, Base32 secrets and otpauth links | Accepted |
 | [0021](0021-generator-and-wordlist.md) | Password generator and the EFF word list | Accepted |
+| [0022](0022-entry-model.md) | Entry model and the vault body | Proposed |
