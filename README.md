@@ -35,7 +35,8 @@ Aurum is inspired by the feature set of KeePassXC and shares no code, assets or 
 | `docs/ROADMAP.md` | Phases and gates. |
 | `docs/decisions/` | Architecture decision records. |
 
-All five crates are empty skeletons today. See the roadmap for what comes
+The vault format, the cryptography and the FIDO2 hardware layer exist; the
+command-line and desktop apps do not yet. See the roadmap for what comes
 next.
 
 ## Building
@@ -53,6 +54,8 @@ The checks CI runs can be run locally:
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo test --workspace --all-features --locked
 bash ci/no-network.sh
 bash ci/check-source-rules.sh
 bash ci/dep-tree-check.sh
@@ -60,6 +63,31 @@ cargo deny check advisories bans licenses sources
 cargo audit
 cargo vet --locked
 ```
+
+## Security keys on Linux
+
+Aurum talks to FIDO2 security keys directly through `/dev/hidraw*`. On
+Windows it uses the system's WebAuthn service and needs no setup.
+
+On Linux your user needs read and write access to the key's hidraw node.
+Since systemd 244, udev identifies FIDO keys by their HID report descriptor
+(`60-fido-id.rules` sets `ID_SECURITY_TOKEN=1`), and many distributions
+already grant the logged-in user access. If Aurum reports "permission
+denied" for a connected key, add this rule as
+`/etc/udev/rules.d/70-aurum-fido.rules`:
+
+```
+ACTION!="remove", SUBSYSTEM=="hidraw", ENV{ID_SECURITY_TOKEN}=="1", TAG+="uaccess"
+```
+
+Then reload the rules and plug the key in again:
+
+```sh
+sudo udevadm control --reload-rules
+```
+
+The rule gives the user at the active local seat access to security keys
+only, not to other HID devices such as keyboards.
 
 ## Security
 

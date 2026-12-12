@@ -6,8 +6,8 @@ before any release that changes hardware code, on both Windows and Linux.
 Record the date, operating system, key model and firmware, and the result
 of each step in the release notes.
 
-Real device support is not built yet: it waits for the decision in
-ADR 0015. Until then this list is the acceptance plan for that work.
+FIDO2 uses Aurum's own CTAP 2.1 client over hidraw on Linux (ADR 0016) and
+`webauthn.dll` on Windows (ADR 0017). YubiKey HMAC-SHA1 is not built yet.
 
 ## FIDO2 hmac-secret
 
@@ -26,6 +26,14 @@ ADR 0015. Until then this list is the acceptance plan for that work.
 8. Add a hardware-only slot. Check that the interface labels it lower
    assurance, and that removing every other slot is refused.
 9. Enroll on Linux, unlock on Windows, and the reverse.
+10. Windows: check that the Windows prompt accepts the relying party
+    `aurum.invalid`, and that unlocking on a Windows build without WebAuthn
+    API version 4 reports "not supported" instead of failing to start.
+11. Linux: on a fresh install of each supported distribution, check
+    whether the key is usable without the README's udev rule, and that it
+    is usable with it.
+12. Test both PIN protocols if the key offers a choice, and a key whose
+    firmware only supports `getPinToken` (CTAP 2.0).
 
 ## YubiKey HMAC-SHA1
 

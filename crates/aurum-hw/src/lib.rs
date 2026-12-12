@@ -35,6 +35,10 @@ pub use fido2::{Fido2Factor, HidBus};
 mod linux;
 #[cfg(all(feature = "fido2", target_os = "linux"))]
 pub use linux::LinuxHidBus;
+#[cfg(all(feature = "fido2", windows))]
+mod windows;
+#[cfg(all(feature = "fido2", windows))]
+pub use windows::WebAuthnFactor;
 #[cfg(feature = "mock")]
 mod mock;
 #[cfg(feature = "mock")]

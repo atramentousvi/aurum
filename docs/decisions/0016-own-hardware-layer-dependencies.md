@@ -52,6 +52,11 @@ the crates that adds and how they were vetted.
 
 - The tracked exemptions are not audits. Nobody has reviewed those crate
   versions line by line for this project.
+- The README's udev rule relies on systemd's `60-fido-id.rules`, checked
+  in the systemd source and NEWS (version 244). That `TAG+="uaccess"`
+  grants the active seat's user access is standard logind behaviour, but
+  it has not been tested on each distribution here
+  (`docs/hardware-testing.md`, FIDO2 step 11).
 
 ## New dependencies
 

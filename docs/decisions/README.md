@@ -25,3 +25,4 @@ anything that could not be verified when it was written.
 | [0014](0014-hardware-slots.md) | Hardware key slots and the HardwareFactor trait | Accepted |
 | [0015](0015-hardware-access.md) | How Aurum talks to real security keys | Accepted (option A) |
 | [0016](0016-own-hardware-layer-dependencies.md) | Dependencies for Aurum's own hardware layer | Accepted |
+| [0017](0017-windows-webauthn.md) | FIDO2 on Windows through webauthn.dll | Accepted |

@@ -393,10 +393,24 @@ pub(crate) fn make_credential<D: HidDevice>(
         .get_int(2)
         .and_then(Value::as_bytes)
         .ok_or(HwError::Protocol("no authenticator data"))?;
-    let auth = parse_auth_data(auth)?;
+    check_created(auth)
+}
+
+/// Authenticator data from a user-verified operation for [`RP_ID`].
+fn verified(data: &[u8]) -> Result<AuthData, HwError> {
+    let auth = parse_auth_data(data)?;
+    // The key keeps separate secrets for verified and unverified use
+    // (CTAP 2.1 section 12.5); only the verified one is ever used.
     if auth.flags & FLAG_UP == 0 || auth.flags & FLAG_UV == 0 {
         return Err(HwError::Protocol("the key did not verify the user"));
     }
+    Ok(auth)
+}
+
+/// Checks the authenticator data of a new credential: our relying party,
+/// user verified, `hmac-secret` enabled. Returns the credential ID.
+pub(crate) fn check_created(data: &[u8]) -> Result<Vec<u8>, HwError> {
+    let auth = verified(data)?;
     let created = auth
         .extensions
         .as_ref()
@@ -407,6 +421,13 @@ pub(crate) fn make_credential<D: HidDevice>(
     }
     auth.credential_id
         .ok_or(HwError::Protocol("no credential in response"))
+}
+
+/// Checks the authenticator data of an assertion: our relying party and
+/// user verified.
+#[cfg_attr(not(windows), allow(dead_code))] // Used by the Windows factor.
+pub(crate) fn check_asserted(data: &[u8]) -> Result<(), HwError> {
+    verified(data).map(drop)
 }
 
 /// A silent check that this key holds `credential_id`: an assertion request
@@ -479,12 +500,7 @@ pub(crate) fn hmac_secret<D: HidDevice>(
         .get_int(2)
         .and_then(Value::as_bytes)
         .ok_or(HwError::Protocol("no authenticator data"))?;
-    let auth = parse_auth_data(auth)?;
-    // The key keeps separate secrets for verified and unverified use
-    // (section 12.5); only the verified one is ever used.
-    if auth.flags & FLAG_UP == 0 || auth.flags & FLAG_UV == 0 {
-        return Err(HwError::Protocol("the key did not verify the user"));
-    }
+    let auth = verified(auth)?;
     let enc = auth
         .extensions
         .as_ref()
@@ -519,6 +535,28 @@ mod tests {
         d.extend_from_slice(&[0, 0, 0, 1]);
         d.extend_from_slice(tail);
         d
+    }
+
+    #[test]
+    fn created_and_asserted_checks() {
+        let ext = text_map(vec![("hmac-secret", Value::Bool(true))]).encode();
+        let mut attested = vec![0; 16];
+        attested.extend_from_slice(&[0, 2, 7, 7]);
+        attested.extend(int_map(vec![(1, Value::int(2))]).encode());
+        attested.extend_from_slice(&ext);
+        let all = FLAG_UP | FLAG_UV | FLAG_AT | FLAG_ED;
+        assert_eq!(
+            check_created(&auth_data(all, &attested)).unwrap(),
+            vec![7, 7]
+        );
+        assert!(check_created(&auth_data(all & !FLAG_UV, &attested)).is_err());
+        let no_ext = &attested[..attested.len() - ext.len()];
+        assert_eq!(
+            check_created(&auth_data(FLAG_UP | FLAG_UV | FLAG_AT, no_ext)),
+            Err(HwError::Unsupported)
+        );
+        check_asserted(&auth_data(FLAG_UP | FLAG_UV, &[])).unwrap();
+        assert!(check_asserted(&auth_data(FLAG_UP, &[])).is_err());
     }
 
     #[test]
