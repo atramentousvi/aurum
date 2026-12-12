@@ -5,18 +5,27 @@
 //! On Linux, devices are `/dev/hidraw*` nodes found through
 //! `/sys/class/hidraw`. A device is a FIDO authenticator if its HID report
 //! descriptor declares usage page 0xF1D0, usage 0x01 (CTAP 2.1 section
-//! 11.2.8.2). Reports are exchanged with plain reads and writes, so this
-//! module needs no `unsafe`.
+//! 11.2.8.2). Reports are exchanged with plain reads and writes. The YubiKey
+//! OTP interface is a Yubico keyboard interface; it speaks through feature
+//! reports, which need the hidraw ioctls in `linux/feature.rs`, the one
+//! part of this module that uses `unsafe`.
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{HidRaw, list_fido_devices};
+pub use linux::{HidRaw, list_fido_devices, list_yubikey_otp_devices};
 
 /// FIDO Alliance HID usage page (CTAP 2.1 section 11.2.8.2).
 pub const FIDO_USAGE_PAGE: u32 = 0xF1D0;
 /// CTAPHID usage within the FIDO usage page.
 pub const FIDO_USAGE_CTAPHID: u32 = 0x01;
+
+/// Yubico's USB vendor ID.
+pub const YUBICO_VENDOR_ID: u32 = 0x1050;
+/// Generic Desktop usage page (HID Usage Tables).
+pub const KEYBOARD_USAGE_PAGE: u32 = 0x01;
+/// Keyboard usage: the YubiKey OTP interface presents itself as one.
+pub const KEYBOARD_USAGE: u32 = 0x06;
 
 /// Largest report descriptor read; the HID specification allows 4096 bytes.
 pub const MAX_REPORT_DESCRIPTOR: usize = 4096;
