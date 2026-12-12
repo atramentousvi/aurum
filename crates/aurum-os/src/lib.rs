@@ -13,3 +13,5 @@
 
 pub mod fs;
 pub mod hid;
+#[cfg(windows)]
+pub mod webauthn;
