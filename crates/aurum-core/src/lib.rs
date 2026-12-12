@@ -12,6 +12,7 @@ pub mod crypto;
 pub mod error;
 pub mod format;
 mod fsio;
+pub mod generator;
 pub mod recovery;
 pub mod secret;
 pub mod state;

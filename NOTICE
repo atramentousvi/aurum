@@ -1,0 +1,10 @@
+Aurum includes third-party material, listed here with its license.
+
+crates/aurum-core/data/eff_large_wordlist.txt
+  The EFF Large Wordlist for passphrases, by the Electronic Frontier
+  Foundation, from https://www.eff.org/files/2016/07/18/eff_large_wordlist.txt
+  (described at https://www.eff.org/deeplinks/2016/07/new-wordlists-random-passphrases).
+  Licensed under the Creative Commons Attribution 4.0 International
+  License (https://creativecommons.org/licenses/by/4.0/), per EFF's
+  copyright policy (https://www.eff.org/copyright). Included unmodified;
+  SHA-256 addd35536511597a02fa0a9ff1e5284677b8883b83e986e43f15a3db996b903e.
