@@ -27,13 +27,24 @@ indexing_slicing = "deny"
 undocumented_unsafe_blocks = "deny"
 multiple_unsafe_ops_per_block = "deny"
 
+# libc supplies O_NONBLOCK and O_CLOEXEC for hidraw (ADR 0016).
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = { version = "0.2.189", default-features = false }
+
+# zeroize wipes hmac-secret outputs from webauthn.dll (ADR 0017).
 [target.'cfg(windows)'.dependencies]
+zeroize = { version = "1.9.0", default-features = false }
 windows-sys = { version = "0.61.2", features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_HumanInterfaceDevice",
     "Win32_Foundation",
+    "Win32_Networking_WindowsWebServices",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
+    "Win32_System_LibraryLoader",
     "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 [dev-dependencies]

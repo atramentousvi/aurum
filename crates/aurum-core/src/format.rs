@@ -5,6 +5,7 @@
 
 use std::io::Read;
 
+use aurum_hw::{FIDO2_SECRET_LEN, HMAC_SHA1_RESPONSE_LEN, MAX_CREDENTIAL_ID_LEN, OtpSlot};
 use zeroize::Zeroizing;
 
 use crate::cbor::{Reader, Writer};
@@ -103,8 +104,52 @@ impl PasswordParts {
     }
 }
 
-/// The type-specific part of a key slot.
+/// Which factors a hardware slot combines with the hardware secret
+/// (sections 6.5 and 6.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HardwareParts {
+    /// Whether the password is required.
+    pub password: bool,
+    /// Whether a key file is required. Only together with the password.
+    pub key_file: bool,
+}
+
+impl HardwareParts {
+    /// The hardware secret alone (FIDO2 only; lower assurance).
+    pub const HARDWARE_ONLY: Self = Self {
+        password: false,
+        key_file: false,
+    };
+
+    fn bits(self) -> u64 {
+        4 | u64::from(self.password) | if self.key_file { 2 } else { 0 }
+    }
+
+    fn from_bits(b: u64, password_required: bool) -> Result<Self> {
+        let parts = match b {
+            4 if !password_required => Self::HARDWARE_ONLY,
+            5 => Self {
+                password: true,
+                key_file: false,
+            },
+            7 => Self {
+                password: true,
+                key_file: true,
+            },
+            _ => return Err(Error::Malformed("invalid hardware slot parts")),
+        };
+        Ok(parts)
+    }
+
+    /// Whether this combination is encodable: a key file only together with
+    /// the password.
+    pub(crate) fn is_valid(self) -> bool {
+        self.password || !self.key_file
+    }
+}
+
+/// The type-specific part of a key slot.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SlotKind {
     /// Section 6.1.
     Password {
@@ -118,6 +163,29 @@ pub enum SlotKind {
         /// HKDF salt.
         salt: [u8; 32],
     },
+    /// Section 6.5.
+    Fido2 {
+        /// HKDF salt.
+        salt: [u8; 32],
+        /// Factors combined with the hardware secret.
+        parts: HardwareParts,
+        /// The FIDO2 credential ID.
+        credential_id: Vec<u8>,
+        /// The `hmac-secret` salt input.
+        hmac_salt: [u8; 32],
+    },
+    /// Section 6.6.
+    YubiKey {
+        /// HKDF salt.
+        salt: [u8; 32],
+        /// Factors combined with the hardware secret. Always includes the
+        /// password.
+        parts: HardwareParts,
+        /// The HMAC-SHA1 challenge.
+        challenge: [u8; 32],
+        /// The YubiKey configuration slot.
+        otp_slot: OtpSlot,
+    },
 }
 
 impl SlotKind {
@@ -125,6 +193,17 @@ impl SlotKind {
         match self {
             SlotKind::Password { .. } => 1,
             SlotKind::Recovery { .. } => 2,
+            SlotKind::Fido2 { .. } => 3,
+            SlotKind::YubiKey { .. } => 4,
+        }
+    }
+
+    /// Whether the slot unlocks with a hardware key alone. The UI labels
+    /// such slots as lower assurance (section 6.5).
+    pub fn is_hardware_only(&self) -> bool {
+        match self {
+            SlotKind::Fido2 { parts, .. } | SlotKind::YubiKey { parts, .. } => !parts.password,
+            SlotKind::Password { .. } | SlotKind::Recovery { .. } => false,
         }
     }
 
@@ -144,8 +223,66 @@ impl SlotKind {
                 w.uint(1);
                 w.bytes(salt);
             }
+            SlotKind::Fido2 {
+                salt,
+                parts,
+                credential_id,
+                hmac_salt,
+            } => {
+                w.map(4);
+                w.uint(1);
+                w.bytes(salt);
+                w.uint(2);
+                w.uint(parts.bits());
+                w.uint(3);
+                w.bytes(credential_id);
+                w.uint(4);
+                w.bytes(hmac_salt);
+            }
+            SlotKind::YubiKey {
+                salt,
+                parts,
+                challenge,
+                otp_slot,
+            } => {
+                w.map(4);
+                w.uint(1);
+                w.bytes(salt);
+                w.uint(2);
+                w.uint(parts.bits());
+                w.uint(3);
+                w.bytes(challenge);
+                w.uint(4);
+                w.uint(u64::from(otp_slot.number()));
+            }
         }
         out
+    }
+
+    /// Checks the invariants a decoded slot must meet, so that encoding
+    /// never produces something the decoder would reject.
+    pub(crate) fn check(&self) -> Result<()> {
+        match self {
+            SlotKind::Fido2 {
+                parts,
+                credential_id,
+                ..
+            } => {
+                if !parts.is_valid() {
+                    return Err(Error::Malformed("invalid hardware slot parts"));
+                }
+                if credential_id.is_empty() || credential_id.len() > MAX_CREDENTIAL_ID_LEN {
+                    return Err(Error::Malformed("credential ID length out of range"));
+                }
+            }
+            SlotKind::YubiKey { parts, .. } => {
+                if !parts.password || !parts.is_valid() {
+                    return Err(Error::Malformed("invalid hardware slot parts"));
+                }
+            }
+            SlotKind::Password { .. } | SlotKind::Recovery { .. } => {}
+        }
+        Ok(())
     }
 }
 
@@ -186,6 +323,7 @@ impl Slot {
         vault_key: &Key32,
         nonce: [u8; 24],
     ) -> Result<Self> {
+        kind.check()?;
         let params_bytes = kind.encode_params();
         let ad = slot_ad(vault_id, kind.type_id(), &params_bytes)?;
         let mut buf = Zeroizing::new(*vault_key.as_bytes());
@@ -280,6 +418,46 @@ pub(crate) fn password_kek(salt: &[u8; 32], pw: &Key32, key_file: Option<&Key32>
 pub(crate) fn recovery_kek(salt: &[u8; 32], secret: &SecretBytes) -> Result<Key32> {
     crypto::hkdf_sha256_key(salt, secret.expose(), b"aurum/v1/kek/recovery")
 }
+
+/// The 32-byte hardware part of a FIDO2 slot: the `hmac-secret` output
+/// itself (section 6.5).
+pub(crate) fn fido2_hw_part(output: &[u8]) -> Result<Key32> {
+    let bytes: [u8; FIDO2_SECRET_LEN] = output
+        .try_into()
+        .map_err(|_| Error::Hardware(aurum_hw::HwError::Protocol("wrong hmac-secret length")))?;
+    Ok(Key32::from_bytes(bytes))
+}
+
+/// The 32-byte hardware part of a YubiKey slot: the HMAC-SHA1 response
+/// expanded through HKDF (section 6.6).
+pub(crate) fn yubikey_hw_part(challenge: &[u8; 32], response: &[u8]) -> Result<Key32> {
+    if response.len() != HMAC_SHA1_RESPONSE_LEN {
+        return Err(Error::Hardware(aurum_hw::HwError::Protocol(
+            "wrong HMAC-SHA1 response length",
+        )));
+    }
+    crypto::hkdf_sha256_key(challenge, response, b"aurum/v1/hw/yubikey-hmac-sha1")
+}
+
+/// KEK for a hardware slot (sections 6.5 and 6.6). `info` names the type.
+pub(crate) fn hardware_kek(
+    info: &'static [u8],
+    salt: &[u8; 32],
+    pw: Option<&Key32>,
+    key_file: Option<&Key32>,
+    hw: &Key32,
+) -> Result<Key32> {
+    let mut ikm = SecretBuf::with_capacity(96);
+    for part in [pw, key_file, Some(hw)].into_iter().flatten() {
+        ikm.extend_from_slice(part.as_bytes());
+    }
+    crypto::hkdf_sha256_key(salt, ikm.as_slice(), info)
+}
+
+/// HKDF info for a FIDO2 slot's KEK.
+pub(crate) const FIDO2_KEK_INFO: &[u8] = b"aurum/v1/kek/fido2-hmac-secret";
+/// HKDF info for a YubiKey slot's KEK.
+pub(crate) const YUBIKEY_KEK_INFO: &[u8] = b"aurum/v1/kek/yubikey-hmac-sha1";
 
 /// The plaintext header (section 5).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -396,6 +574,43 @@ impl Header {
                     r.key(1)?;
                     SlotKind::Recovery {
                         salt: r.bytes_exact::<32>()?,
+                    }
+                }
+                3 => {
+                    r.map_exact(4)?;
+                    r.key(1)?;
+                    let salt = r.bytes_exact::<32>()?;
+                    r.key(2)?;
+                    let parts = HardwareParts::from_bits(r.uint()?, false)?;
+                    r.key(3)?;
+                    let credential_id = r.bytes()?.to_vec();
+                    r.key(4)?;
+                    let hmac_salt = r.bytes_exact::<32>()?;
+                    let kind = SlotKind::Fido2 {
+                        salt,
+                        parts,
+                        credential_id,
+                        hmac_salt,
+                    };
+                    kind.check()?;
+                    kind
+                }
+                4 => {
+                    r.map_exact(4)?;
+                    r.key(1)?;
+                    let salt = r.bytes_exact::<32>()?;
+                    r.key(2)?;
+                    let parts = HardwareParts::from_bits(r.uint()?, true)?;
+                    r.key(3)?;
+                    let challenge = r.bytes_exact::<32>()?;
+                    r.key(4)?;
+                    let otp_slot = OtpSlot::from_number(r.uint()?)
+                        .ok_or(Error::Malformed("invalid YubiKey slot number"))?;
+                    SlotKind::YubiKey {
+                        salt,
+                        parts,
+                        challenge,
+                        otp_slot,
                     }
                 }
                 _ => return Err(Error::Malformed("unknown key slot type")),
@@ -753,6 +968,235 @@ pub(crate) mod tests {
             assert!(
                 Header::decode(&h.encode()).is_err(),
                 "accepted m={m} t={t} p={p}"
+            );
+        }
+    }
+
+    fn seq<const N: usize>(start: u8) -> [u8; N] {
+        core::array::from_fn(|i| start.wrapping_add(i as u8))
+    }
+
+    fn hex(b: &[u8]) -> String {
+        b.iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    /// Section 6.8, computed independently by docs/format-v1-hw-reference.py.
+    #[test]
+    fn hardware_slot_vector() {
+        let pw = Key32::from_bytes(seq(0x00));
+        let kf = Key32::from_bytes(seq(0x20));
+        let salt = seq::<32>(0x40);
+
+        let fido = SlotKind::Fido2 {
+            salt,
+            parts: HardwareParts {
+                password: true,
+                key_file: true,
+            },
+            credential_id: seq::<40>(0x60).to_vec(),
+            hmac_salt: seq(0x90),
+        };
+        assert_eq!(
+            hex(&fido.encode_params()),
+            "a4015820404142434445464748494a4b4c4d4e4f505152535455565758595a5b\
+             5c5d5e5f0207035828606162636465666768696a6b6c6d6e6f70717273747576\
+             7778797a7b7c7d7e7f8081828384858687045820909192939495969798999a9b\
+             9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf"
+        );
+        let hw = fido2_hw_part(&seq::<32>(0xB0)).unwrap();
+        let kek = hardware_kek(FIDO2_KEK_INFO, &salt, Some(&pw), Some(&kf), &hw).unwrap();
+        assert_eq!(
+            hex(kek.as_bytes()),
+            "314a862feb50c3995693407dc049706bdbc2123e83132bf6138697550f414b1c"
+        );
+
+        let challenge = seq::<32>(0xD0);
+        let yk = SlotKind::YubiKey {
+            salt,
+            parts: HardwareParts {
+                password: true,
+                key_file: false,
+            },
+            challenge,
+            otp_slot: OtpSlot::Two,
+        };
+        assert_eq!(
+            hex(&yk.encode_params()),
+            "a4015820404142434445464748494a4b4c4d4e4f505152535455565758595a5b\
+             5c5d5e5f0205035820d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6\
+             e7e8e9eaebecedeeef0402"
+        );
+        let hw = yubikey_hw_part(&challenge, &seq::<20>(0xF0)).unwrap();
+        assert_eq!(
+            hex(hw.as_bytes()),
+            "2bcb89467dbbeebde638d22cf5396a59467a0765d137db7d8a65030b3b994177"
+        );
+        let kek = hardware_kek(YUBIKEY_KEK_INFO, &salt, Some(&pw), None, &hw).unwrap();
+        assert_eq!(
+            hex(kek.as_bytes()),
+            "17d5272fddfa906f649a2cfa5f6daef985fb565f102ef0a4259e7547403b3373"
+        );
+    }
+
+    #[test]
+    fn hardware_outputs_of_wrong_length_are_refused() {
+        assert!(matches!(fido2_hw_part(&[0; 31]), Err(Error::Hardware(_))));
+        assert!(matches!(fido2_hw_part(&[0; 33]), Err(Error::Hardware(_))));
+        assert!(matches!(
+            yubikey_hw_part(&[0; 32], &[0; 19]),
+            Err(Error::Hardware(_))
+        ));
+        assert!(matches!(
+            yubikey_hw_part(&[0; 32], &[0; 32]),
+            Err(Error::Hardware(_))
+        ));
+    }
+
+    fn fido_kind(parts: HardwareParts, cred_len: usize) -> SlotKind {
+        SlotKind::Fido2 {
+            salt: [1; 32],
+            parts,
+            credential_id: vec![0xAB; cred_len],
+            hmac_salt: [2; 32],
+        }
+    }
+
+    #[test]
+    fn hardware_slots_round_trip() {
+        let vk = Key32::random().unwrap();
+        let kek = Key32::random().unwrap();
+        let mut h = sample_header(vec![]);
+        for kind in [
+            fido_kind(HardwareParts::HARDWARE_ONLY, 1),
+            fido_kind(
+                HardwareParts {
+                    password: true,
+                    key_file: false,
+                },
+                1023,
+            ),
+            SlotKind::YubiKey {
+                salt: [3; 32],
+                parts: HardwareParts {
+                    password: true,
+                    key_file: true,
+                },
+                challenge: [4; 32],
+                otp_slot: OtpSlot::One,
+            },
+        ] {
+            h.slots
+                .push(Slot::wrap(kind, &h.vault_id, &kek, &vk).unwrap());
+        }
+        let bytes = h.encode();
+        let back = Header::decode(&bytes).unwrap();
+        assert_eq!(back, h);
+        assert!(back.slots.first().unwrap().kind.is_hardware_only());
+        assert!(!back.slots.get(1).unwrap().kind.is_hardware_only());
+    }
+
+    #[test]
+    fn invalid_hardware_slots_cannot_be_written() {
+        let vk = Key32::random().unwrap();
+        let kek = Key32::random().unwrap();
+        let bad = [
+            fido_kind(HardwareParts::HARDWARE_ONLY, 0),
+            fido_kind(HardwareParts::HARDWARE_ONLY, 1024),
+            fido_kind(
+                HardwareParts {
+                    password: false,
+                    key_file: true,
+                },
+                16,
+            ),
+            SlotKind::YubiKey {
+                salt: [3; 32],
+                parts: HardwareParts::HARDWARE_ONLY,
+                challenge: [4; 32],
+                otp_slot: OtpSlot::Two,
+            },
+        ];
+        for kind in bad {
+            assert!(Slot::wrap(kind, &[7; 16], &kek, &vk).is_err());
+        }
+    }
+
+    /// Hand-encodes a slot's params, bypassing the writer's checks, to test
+    /// the reader.
+    fn header_with_params(type_id: u64, params: &[u8]) -> Vec<u8> {
+        let vk = Key32::random().unwrap();
+        let kek = Key32::random().unwrap();
+        let mut h = sample_header(vec![]);
+        h.slots.push(sample_slot(&h.vault_id, &kek, &vk));
+        let good = h.encode();
+        // Replace the password slot (type 1) with the given type and params.
+        let old = h.slots.first().unwrap();
+        let mut old_slot = Vec::new();
+        {
+            let mut w = Writer::new(&mut old_slot);
+            w.uint(1);
+            w.uint(1);
+            w.uint(2);
+            w.raw(&old.params_bytes);
+        }
+        let mut new_slot = Vec::new();
+        {
+            let mut w = Writer::new(&mut new_slot);
+            w.uint(1);
+            w.uint(type_id);
+            w.uint(2);
+            w.raw(params);
+        }
+        let at = good
+            .windows(old_slot.len())
+            .position(|win| win == old_slot.as_slice())
+            .unwrap();
+        let mut out = good[..at].to_vec();
+        out.extend_from_slice(&new_slot);
+        out.extend_from_slice(&good[at + old_slot.len()..]);
+        out
+    }
+
+    fn params(salt_parts: u64, k3: &[u8], k4: impl FnOnce(&mut Writer<'_, Vec<u8>>)) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut w = Writer::new(&mut out);
+        w.map(4);
+        w.uint(1);
+        w.bytes(&[1; 32]);
+        w.uint(2);
+        w.uint(salt_parts);
+        w.uint(3);
+        w.bytes(k3);
+        w.uint(4);
+        k4(&mut w);
+        out
+    }
+
+    #[test]
+    fn reader_rejects_invalid_hardware_slots() {
+        let salt = |w: &mut Writer<'_, Vec<u8>>| w.bytes(&[2; 32]);
+        // Sanity: a valid type 3 slot decodes.
+        assert!(Header::decode(&header_with_params(3, &params(5, &[9; 16], salt))).is_ok());
+        assert!(
+            Header::decode(&header_with_params(4, &params(5, &[9; 32], |w| w.uint(2)))).is_ok()
+        );
+        let bad: Vec<(u64, Vec<u8>)> = vec![
+            (3, params(6, &[9; 16], salt)),
+            (3, params(1, &[9; 16], salt)),
+            (3, params(5, &[], salt)),
+            (3, params(5, &[9; 1024], salt)),
+            (3, params(5, &[9; 16], |w| w.bytes(&[2; 31]))),
+            (4, params(4, &[9; 32], |w| w.uint(2))),
+            (4, params(5, &[9; 31], |w| w.uint(2))),
+            (4, params(5, &[9; 32], |w| w.uint(0))),
+            (4, params(5, &[9; 32], |w| w.uint(3))),
+            (5, params(5, &[9; 32], |w| w.uint(2))),
+        ];
+        for (t, p) in bad {
+            assert!(
+                Header::decode(&header_with_params(t, &p)).is_err(),
+                "accepted type {t} params {}",
+                hex(&p)
             );
         }
     }

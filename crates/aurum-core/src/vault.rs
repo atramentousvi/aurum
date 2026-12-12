@@ -5,15 +5,21 @@
 //! A [`Vault`] holds the decrypted vault key and body in wiped memory for as
 //! long as it lives. Dropping it wipes them; there is no separate lock call.
 
+use std::fmt;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use aurum_hw::{
+    DeriveRequest, DeviceId, EnrollRequest, Enrollment, FactorKind, HardwareFactor, HwError,
+    Interaction, MAX_CREDENTIAL_ID_LEN, OtpSlot,
+};
+
 use crate::crypto::{self, Argon2Cost, Key32};
 use crate::error::{Error, Result};
 use crate::format::{
-    self, Body, Header, KDF_FLOOR_MEMORY_KIB, KDF_FLOOR_PASSES, KDF_START, KdfParams,
-    PasswordParts, Slot, SlotKind,
+    self, Body, FIDO2_KEK_INFO, HardwareParts, Header, KDF_FLOOR_MEMORY_KIB, KDF_FLOOR_PASSES,
+    KDF_START, KdfParams, PasswordParts, Slot, SlotKind, YUBIKEY_KEK_INFO,
 };
 use crate::fsio::{self, FaultHook, NoFaults, WriteLock};
 use crate::recovery::{self, RecoveryCode};
@@ -21,7 +27,6 @@ use crate::secret::SecretBytes;
 use crate::state::{RollbackStatus, Seen, StateFile};
 
 /// The factors supplied to unlock a vault.
-#[derive(Debug)]
 pub enum Unlock<'a> {
     /// A password, with a key file if the slot requires one.
     Password {
@@ -35,6 +40,67 @@ pub enum Unlock<'a> {
         /// The code text.
         code: &'a str,
     },
+    /// A security key, with the password and key file if the slot also
+    /// requires them.
+    Hardware {
+        /// The device driver to ask.
+        factor: &'a dyn HardwareFactor,
+        /// PIN and touch prompts.
+        ui: &'a dyn Interaction,
+        /// The password, if the slot combines one.
+        password: Option<&'a [u8]>,
+        /// Path to the key file, if the slot combines one.
+        key_file: Option<&'a Path>,
+    },
+}
+
+impl fmt::Debug for Unlock<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Unlock::Password { key_file, .. } => f
+                .debug_struct("Password")
+                .field("password", &"[REDACTED]")
+                .field("key_file", key_file)
+                .finish(),
+            Unlock::Recovery { .. } => f
+                .debug_struct("Recovery")
+                .field("code", &"[REDACTED]")
+                .finish(),
+            Unlock::Hardware {
+                factor,
+                password,
+                key_file,
+                ..
+            } => f
+                .debug_struct("Hardware")
+                .field("kind", &factor.kind())
+                .field("password", &password.map(|_| "[REDACTED]"))
+                .field("key_file", key_file)
+                .finish(),
+        }
+    }
+}
+
+/// What a FIDO2 slot combines with the security key's secret.
+#[derive(Clone, Copy)]
+pub enum Fido2Combine<'a> {
+    /// The password too. The recommended default.
+    Password(&'a [u8]),
+    /// The password and a key file too.
+    PasswordAndKeyFile(&'a [u8], &'a Path),
+    /// The key alone, protected by its PIN. Lower assurance; allowed only
+    /// when the vault keeps another slot (format section 6.7).
+    HardwareOnly,
+}
+
+impl fmt::Debug for Fido2Combine<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Fido2Combine::Password(_) => "Password([REDACTED])",
+            Fido2Combine::PasswordAndKeyFile(..) => "PasswordAndKeyFile([REDACTED], ..)",
+            Fido2Combine::HardwareOnly => "HardwareOnly",
+        })
+    }
 }
 
 /// Whether to take the write lock when opening.
@@ -289,9 +355,11 @@ impl Vault {
         password: &[u8],
         key_file: Option<&Path>,
     ) -> Result<()> {
-        match self.header.slots.get(index).map(|s| s.kind) {
-            Some(SlotKind::Password { .. }) => {}
-            _ => return Err(Error::Malformed("not a password slot")),
+        if !matches!(
+            self.header.slots.get(index).map(|s| &s.kind),
+            Some(SlotKind::Password { .. })
+        ) {
+            return Err(Error::Malformed("not a password slot"));
         }
         let slot = password_slot(
             &self.header.vault_id,
@@ -309,16 +377,188 @@ impl Vault {
         Ok(())
     }
 
-    /// Removes the slot at `index`. Removing the last slot is refused.
+    /// Removes the slot at `index`. Removing the last slot, or leaving a
+    /// hardware-only slot as the only one, is refused.
     pub fn remove_slot(&mut self, index: usize) -> Result<()> {
         if index >= self.header.slots.len() {
             return Err(Error::Malformed("no such slot"));
         }
-        if self.header.slots.len() == 1 {
-            return Err(Error::LastSlot);
-        }
+        let remaining: Vec<&Slot> = self
+            .header
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != index)
+            .map(|(_, s)| s)
+            .collect();
+        check_policy(&remaining)?;
         self.header.slots.remove(index);
         Ok(())
+    }
+
+    /// Enrolls a FIDO2 security key and adds a slot for it. Returns the new
+    /// slot's index.
+    ///
+    /// The key is asked twice: once to create the credential and once for
+    /// its `hmac-secret` output, so the user touches it twice. A key that
+    /// already holds one of this vault's credentials is refused.
+    pub fn add_fido2_slot(
+        &mut self,
+        factor: &dyn HardwareFactor,
+        ui: &dyn Interaction,
+        device: &DeviceId,
+        combine: Fido2Combine<'_>,
+    ) -> Result<usize> {
+        self.check_slot_room()?;
+        if factor.kind() != FactorKind::Fido2HmacSecret {
+            return Err(Error::Hardware(HwError::Unsupported));
+        }
+        let (password, key_file) = match combine {
+            Fido2Combine::Password(p) => (Some(p), None),
+            Fido2Combine::PasswordAndKeyFile(p, k) => (Some(p), Some(k)),
+            Fido2Combine::HardwareOnly => (None, None),
+        };
+        let parts = HardwareParts {
+            password: password.is_some(),
+            key_file: key_file.is_some(),
+        };
+        let existing: Vec<&[u8]> = self
+            .header
+            .slots
+            .iter()
+            .filter_map(|s| match &s.kind {
+                SlotKind::Fido2 { credential_id, .. } => Some(credential_id.as_slice()),
+                _ => None,
+            })
+            .collect();
+        // Check the policy for the result before asking for a touch.
+        let probe = SlotKind::Fido2 {
+            salt: [0; 32],
+            parts,
+            credential_id: vec![0],
+            hmac_salt: [0; 32],
+        };
+        check_policy_with(&self.header.slots.iter().collect::<Vec<_>>(), Some(&probe))?;
+
+        let request = EnrollRequest::Fido2 {
+            device,
+            exclude: &existing,
+        };
+        let credential_id = match factor.enroll(&request, ui)? {
+            Enrollment::Fido2 { credential_id } => credential_id,
+            Enrollment::HmacSha1 { .. } => {
+                return Err(Error::Hardware(HwError::Protocol("wrong enrollment kind")));
+            }
+        };
+        if credential_id.is_empty() || credential_id.len() > MAX_CREDENTIAL_ID_LEN {
+            return Err(Error::Hardware(HwError::Protocol("credential ID length")));
+        }
+        if existing.contains(&credential_id.as_slice()) {
+            return Err(Error::Hardware(HwError::AlreadyEnrolled));
+        }
+        let hmac_salt = crypto::random_array::<32>()?;
+        let output = factor.derive(
+            &DeriveRequest::Fido2 {
+                credential_id: &credential_id,
+                salt: &hmac_salt,
+            },
+            ui,
+        )?;
+        let hw = format::fido2_hw_part(output.expose())?;
+        drop(output);
+        let (pw, kf) = self.soft_parts(password, key_file)?;
+        let salt = crypto::random_array::<32>()?;
+        let kek = format::hardware_kek(FIDO2_KEK_INFO, &salt, pw.as_ref(), kf.as_ref(), &hw)?;
+        let kind = SlotKind::Fido2 {
+            salt,
+            parts,
+            credential_id,
+            hmac_salt,
+        };
+        self.push_slot(Slot::wrap(
+            kind,
+            &self.header.vault_id,
+            &kek,
+            &self.vault_key,
+        )?)
+    }
+
+    /// Adds a slot for a YubiKey HMAC-SHA1 challenge-response slot, always
+    /// combined with a password. Returns the new slot's index.
+    pub fn add_yubikey_slot(
+        &mut self,
+        factor: &dyn HardwareFactor,
+        ui: &dyn Interaction,
+        device: &DeviceId,
+        otp_slot: OtpSlot,
+        password: &[u8],
+        key_file: Option<&Path>,
+    ) -> Result<usize> {
+        self.check_slot_room()?;
+        if factor.kind() != FactorKind::HmacSha1 {
+            return Err(Error::Hardware(HwError::Unsupported));
+        }
+        match factor.enroll(
+            &EnrollRequest::HmacSha1 {
+                device,
+                slot: otp_slot,
+            },
+            ui,
+        )? {
+            Enrollment::HmacSha1 { slot } if slot == otp_slot => {}
+            _ => return Err(Error::Hardware(HwError::Protocol("wrong enrollment kind"))),
+        }
+        let challenge = crypto::random_array::<32>()?;
+        let response = factor.derive(
+            &DeriveRequest::HmacSha1 {
+                slot: otp_slot,
+                challenge: &challenge,
+            },
+            ui,
+        )?;
+        let hw = format::yubikey_hw_part(&challenge, response.expose())?;
+        drop(response);
+        let (pw, kf) = self.soft_parts(Some(password), key_file)?;
+        let salt = crypto::random_array::<32>()?;
+        let kek = format::hardware_kek(YUBIKEY_KEK_INFO, &salt, pw.as_ref(), kf.as_ref(), &hw)?;
+        let kind = SlotKind::YubiKey {
+            salt,
+            parts: HardwareParts {
+                password: true,
+                key_file: key_file.is_some(),
+            },
+            challenge,
+            otp_slot,
+        };
+        self.push_slot(Slot::wrap(
+            kind,
+            &self.header.vault_id,
+            &kek,
+            &self.vault_key,
+        )?)
+    }
+
+    fn soft_parts(
+        &self,
+        password: Option<&[u8]>,
+        key_file: Option<&Path>,
+    ) -> Result<(Option<Key32>, Option<Key32>)> {
+        let pw = password
+            .map(|p| format::password_part(p, &self.header.kdf))
+            .transpose()?;
+        let kf = key_file
+            .map(|p| format::key_file_part(File::open(p)?))
+            .transpose()?;
+        Ok((pw, kf))
+    }
+
+    fn push_slot(&mut self, slot: Slot) -> Result<usize> {
+        check_policy_with(
+            &self.header.slots.iter().collect::<Vec<_>>(),
+            Some(&slot.kind),
+        )?;
+        self.header.slots.push(slot);
+        Ok(self.header.slots.len().saturating_sub(1))
     }
 
     fn check_slot_room(&self) -> Result<()> {
@@ -356,6 +596,24 @@ impl Vault {
         };
         state.raise(&self.header.vault_id, seen)
     }
+}
+
+/// Format section 6.7: at least one slot, and a hardware-only slot never
+/// alone.
+fn check_policy(slots: &[&Slot]) -> Result<()> {
+    check_policy_with(slots, None)
+}
+
+fn check_policy_with(slots: &[&Slot], added: Option<&SlotKind>) -> Result<()> {
+    let kinds: Vec<&SlotKind> = slots.iter().map(|s| &s.kind).chain(added).collect();
+    if kinds.is_empty() {
+        return Err(Error::LastSlot);
+    }
+    let has_recovery = kinds.iter().any(|k| matches!(k, SlotKind::Recovery { .. }));
+    if kinds.iter().any(|k| k.is_hardware_only()) && kinds.len() < 2 && !has_recovery {
+        return Err(Error::HardwareOnlyNeedsBackup);
+    }
+    Ok(())
 }
 
 fn password_slot(
@@ -426,6 +684,108 @@ fn unlock_slots(header: &Header, unlock: &Unlock<'_>) -> Result<Key32> {
             }
             Err(Error::UnlockFailed)
         }
+        Unlock::Hardware {
+            factor,
+            ui,
+            password,
+            key_file,
+        } => unlock_hardware(header, *factor, *ui, *password, *key_file),
+    }
+}
+
+/// Asks the security key about every hardware slot of its kind whose parts
+/// match the supplied factors. A missing key is reported as such; anything
+/// else that fails is `UnlockFailed`.
+fn unlock_hardware(
+    header: &Header,
+    factor: &dyn HardwareFactor,
+    ui: &dyn Interaction,
+    password: Option<&[u8]>,
+    key_file: Option<&Path>,
+) -> Result<Key32> {
+    let want = HardwareParts {
+        password: password.is_some(),
+        key_file: key_file.is_some(),
+    };
+    let kind = factor.kind();
+    let candidates: Vec<&Slot> = header
+        .slots
+        .iter()
+        .filter(|s| match &s.kind {
+            SlotKind::Fido2 { parts, .. } => kind == FactorKind::Fido2HmacSecret && *parts == want,
+            SlotKind::YubiKey { parts, .. } => kind == FactorKind::HmacSha1 && *parts == want,
+            SlotKind::Password { .. } | SlotKind::Recovery { .. } => false,
+        })
+        .collect();
+    if candidates.is_empty() {
+        return Err(Error::UnlockFailed);
+    }
+    // The password and key file parts are computed once, after the key
+    // has answered, so a missing key costs no Argon2 run.
+    let mut soft: Option<(Option<Key32>, Option<Key32>)> = None;
+    let mut answered = false;
+    for slot in candidates {
+        let (request, info) = match &slot.kind {
+            SlotKind::Fido2 {
+                credential_id,
+                hmac_salt,
+                ..
+            } => (
+                DeriveRequest::Fido2 {
+                    credential_id,
+                    salt: hmac_salt,
+                },
+                FIDO2_KEK_INFO,
+            ),
+            SlotKind::YubiKey {
+                challenge,
+                otp_slot,
+                ..
+            } => (
+                DeriveRequest::HmacSha1 {
+                    slot: *otp_slot,
+                    challenge,
+                },
+                YUBIKEY_KEK_INFO,
+            ),
+            SlotKind::Password { .. } | SlotKind::Recovery { .. } => continue,
+        };
+        let output = match factor.derive(&request, ui) {
+            Ok(o) => o,
+            Err(HwError::NotFound) => continue,
+            Err(e) => return Err(Error::Hardware(e)),
+        };
+        answered = true;
+        let hw = match &slot.kind {
+            SlotKind::YubiKey { challenge, .. } => {
+                format::yubikey_hw_part(challenge, output.expose())?
+            }
+            _ => format::fido2_hw_part(output.expose())?,
+        };
+        drop(output);
+        if soft.is_none() {
+            let pw = password
+                .map(|p| format::password_part(p, &header.kdf))
+                .transpose()?;
+            let kf = key_file
+                .map(|p| format::key_file_part(File::open(p)?))
+                .transpose()?;
+            soft = Some((pw, kf));
+        }
+        let (pw, kf) = soft.as_ref().ok_or(Error::Crypto)?;
+        let salt = match &slot.kind {
+            SlotKind::Fido2 { salt, .. } | SlotKind::YubiKey { salt, .. } => salt,
+            SlotKind::Password { .. } | SlotKind::Recovery { .. } => continue,
+        };
+        let kek = format::hardware_kek(info, salt, pw.as_ref(), kf.as_ref(), &hw)?;
+        if let Ok(k) = slot.unwrap(&header.vault_id, &kek) {
+            return Ok(k);
+        }
+    }
+    if answered {
+        Err(Error::UnlockFailed)
+    } else {
+        Err(Error::Hardware(HwError::NotFound))
     }
 }
 

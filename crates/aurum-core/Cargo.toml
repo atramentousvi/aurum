@@ -16,6 +16,7 @@ workspace = true
 # Each dependency is justified in docs/decisions/0011 and 0013.
 [dependencies]
 aurum-os = { path = "../aurum-os" }
+aurum-hw = { path = "../aurum-hw" }
 argon2 = { version = "0.6.0", default-features = false, features = ["zeroize"] }
 blake2 = { version = "0.11.0", default-features = false, features = ["zeroize"] }
 chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["zeroize"] }
@@ -27,4 +28,5 @@ zeroize = { version = "1.9.0", default-features = false, features = ["alloc"] }
 unicode-normalization = { version = "0.1.26", default-features = false }
 
 [dev-dependencies]
+aurum-hw = { path = "../aurum-hw", features = ["mock"] }
 tempfile = "3.27.0"

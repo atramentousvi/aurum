@@ -53,7 +53,15 @@ A stolen laptop, a copied backup, a file on a shared or synced folder.
 File size still reveals the approximate amount of data. An attacker can run
 an offline guessing attack limited only by Argon2id cost and password
 strength. A slot protected only by a hardware key rests on that key and its
-PIN; the interface labels it as lower assurance.
+PIN; the interface labels it as lower assurance. A slot that combines a
+hardware key with the password cannot be attacked offline at all without the
+key, because the key's secret never leaves it. The header stores FIDO2
+credential IDs in plaintext. They are random to an outsider, but someone
+holding both the vault file and a candidate key could check whether that key
+is enrolled. A hardware-only slot is never a vault's only slot, so losing the
+key does not lose the vault.
+A vault is only as strong as its weakest slot: a hardware slot adds nothing
+while a password-only slot remains beside it.
 
 ### 2. Someone who modifies the vault file
 
