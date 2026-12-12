@@ -113,7 +113,6 @@ pub enum OpenMode {
 }
 
 /// Settings for a new vault.
-#[derive(Debug)]
 pub struct CreateOptions<'a> {
     /// The master password.
     pub password: &'a [u8],
@@ -123,6 +122,17 @@ pub struct CreateOptions<'a> {
     pub kdf: Argon2Cost,
     /// Whether to add a recovery slot.
     pub recovery: bool,
+}
+
+impl fmt::Debug for CreateOptions<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CreateOptions")
+            .field("password", &"[REDACTED]")
+            .field("key_file", &self.key_file)
+            .field("kdf", &self.kdf)
+            .field("recovery", &self.recovery)
+            .finish()
+    }
 }
 
 /// An unlocked vault.
@@ -845,6 +855,23 @@ mod tests {
                 Ok(())
             }
         }
+    }
+
+    /// Found by the review (VLT-DEBUG): a derived Debug printed the
+    /// password as a byte list.
+    #[test]
+    fn create_options_debug_hides_the_password() {
+        let opts = CreateOptions {
+            password: b"hunter2-secret",
+            key_file: None,
+            kdf: TEST_COST,
+            recovery: false,
+        };
+        let text = format!("{opts:?}");
+        let bytes: Vec<String> = b"hunter2-secret".iter().map(u8::to_string).collect();
+        assert!(!text.contains("hunter2"), "{text}");
+        assert!(!text.replace(' ', "").contains(&bytes.join(",")), "{text}");
+        assert!(text.contains("[REDACTED]"), "{text}");
     }
 
     /// A failure at each step of a save leaves a vault that opens as either
