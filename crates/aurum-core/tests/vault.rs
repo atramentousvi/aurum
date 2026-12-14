@@ -394,3 +394,99 @@ fn password_normalization_is_applied() {
         Err(Error::InvalidPassword)
     ));
 }
+
+#[test]
+fn inspect_reads_the_header_without_unlocking() {
+    let env = Env::new();
+    let (path, state) = (env.path("v.aurum"), env.state());
+    create(&path, &state, b"secret");
+    let h = Vault::inspect(&path).unwrap();
+    assert_eq!(h.slots.len(), 1);
+    assert_eq!(h.kdf.cost.memory_kib, COST.memory_kib);
+    let text = format!("{h:?}");
+    assert!(!text.contains("secret") && !text.contains("correct horse"));
+}
+
+#[test]
+fn rekey_changes_the_key_and_keeps_the_contents() {
+    let env = Env::new();
+    let (path, state) = (env.path("v.aurum"), env.state());
+    create(&path, &state, b"kept");
+    let before = Vault::inspect(&path).unwrap();
+
+    let mut v = Vault::open(&path, &pw(b"correct horse"), &state, OpenMode::ReadWrite).unwrap();
+    v.add_password_slot(b"second password", None).unwrap();
+    let code = v.rekey(b"new password", None, true).unwrap().unwrap();
+    assert!(matches!(v.save(&state), Err(Error::RecoveryUnconfirmed)));
+    v.confirm_recovery(code.expose()).unwrap();
+    v.save(&state).unwrap();
+    v.save(&state).unwrap();
+    drop(v);
+
+    let after = Vault::inspect(&path).unwrap();
+    assert_eq!(after.vault_id, before.vault_id);
+    assert_ne!(after.kdf.salt, before.kdf.salt);
+    assert_eq!(
+        after.slots.len(),
+        2,
+        "one password slot and one recovery slot"
+    );
+    for old in [&b"correct horse"[..], b"second password"] {
+        assert!(matches!(
+            Vault::open(&path, &pw(old), &state, OpenMode::ReadOnly),
+            Err(Error::UnlockFailed)
+        ));
+    }
+    let v = Vault::open(&path, &pw(b"new password"), &state, OpenMode::ReadOnly).unwrap();
+    assert_eq!(get(&v), b"kept");
+    let by_code = Vault::open(
+        &path,
+        &Unlock::Recovery {
+            code: code.expose(),
+        },
+        &state,
+        OpenMode::ReadOnly,
+    );
+    assert!(by_code.is_ok());
+
+    // After the second save the backup is under the new key too.
+    let bak = PathBuf::from(format!("{}.bak", path.display()));
+    assert!(matches!(
+        Vault::open(
+            &bak,
+            &pw(b"correct horse"),
+            &env.state(),
+            OpenMode::ReadOnly
+        ),
+        Err(Error::UnlockFailed)
+    ));
+}
+
+#[test]
+fn backup_is_an_encrypted_copy_that_opens_without_a_rollback_warning() {
+    let env = Env::new();
+    let (path, state) = (env.path("v.aurum"), env.state());
+    create(&path, &state, b"backed up");
+    let v = Vault::open(&path, &pw(b"correct horse"), &state, OpenMode::ReadOnly).unwrap();
+    let dest = env.path("copy.aurum");
+    v.backup_to(&dest).unwrap();
+    assert!(
+        matches!(v.backup_to(&dest), Err(Error::Io(_))),
+        "never overwrites"
+    );
+    drop(v);
+
+    let original = std::fs::read(&path).unwrap();
+    let copy = std::fs::read(&dest).unwrap();
+    assert_ne!(original, copy, "fresh nonce");
+    assert!(!copy.windows(9).any(|w| w == b"backed up"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&dest).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+    let b = Vault::open(&dest, &pw(b"correct horse"), &state, OpenMode::ReadOnly).unwrap();
+    assert_eq!(get(&b), b"backed up");
+    assert_eq!(b.rollback_status(), RollbackStatus::Current);
+}
