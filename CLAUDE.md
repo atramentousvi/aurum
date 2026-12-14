@@ -62,6 +62,7 @@ its own vault format. Security outranks features and convenience.
 - Write tests before code for crypto, format and parsing. Use the RFC
   known-answer vectors.
 - Make small commits that each build and pass CI.
+- Run `cargo review --strict` before opening any pull request.
 - If something is ambiguous or conflicts with a security requirement, stop
   and ask the owner. Record each decision as an ADR in `docs/decisions/`
   using `0000-template.md`.
