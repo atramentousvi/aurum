@@ -992,6 +992,56 @@ pub fn frontend(rec: &mut Recorder) {
         vec![hb.transcript],
     );
 
+    // CLI-06: the agent against the real OpenSSH client tools.
+    let agent_title = "ssh-agent lists and signs for OpenSSH; confirm-on-use refuses";
+    if cfg!(unix) && rec.have("ssh", "-V") {
+        let ag = rec.run(
+            "cargo",
+            &[
+                "test",
+                "--locked",
+                "-p",
+                "aurum-cli",
+                "--all-features",
+                "--test",
+                "cli",
+                "--",
+                "ssh_agent",
+                "--nocapture",
+            ],
+            &repo,
+            MIN * 30,
+        );
+        let ran = ag.stdout.contains("1 passed") && !ag.stderr.contains("skipping");
+        let detail = if ag.ok() && ran {
+            String::new()
+        } else if ag.ok() {
+            format!("the OpenSSH agent test did not run: {}", ag.tail(2))
+        } else {
+            ag.why_failed()
+        };
+        rec.record_with(
+            "CLI-06",
+            agent_title,
+            &["CLI-06"],
+            if detail.is_empty() {
+                Status::Pass
+            } else {
+                Status::Fail
+            },
+            detail,
+            vec![ag.transcript],
+        );
+    } else {
+        rec.record(
+            "CLI-06",
+            agent_title,
+            &["CLI-06"],
+            Status::Skip,
+            "needs Linux with the OpenSSH client; the Windows pipe is checked by hand",
+        );
+    }
+
     // The mock exists only for tests; a release build must not contain it.
     let release = rec.run(
         "cargo",
@@ -1024,12 +1074,6 @@ pub fn frontend(rec: &mut Recorder) {
 /// as BLOCKED until a check replaces it, so the review never claims more
 /// than it covers.
 pub const PLANNED: &[(&str, &str, &str, &str)] = &[
-    (
-        "CLI-06",
-        "frontend",
-        "ssh-agent, tested against OpenSSH",
-        "Phase 2",
-    ),
     (
         "GUI-01",
         "frontend",
