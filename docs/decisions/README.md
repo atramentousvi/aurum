@@ -34,3 +34,4 @@ anything that could not be verified when it was written.
 | [0023](0023-phase-2-dependencies.md) | Phase 2 dependencies, own code and vet exemptions | Accepted |
 | [0024](0024-offline-breach-check.md) | Offline breach check from the Pwned Passwords list | Accepted |
 | [0025](0025-cli-design.md) | Command-line app design | Accepted |
+| [0026](0026-password-health.md) | Password health with an estimator written here | Accepted |

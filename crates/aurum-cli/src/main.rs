@@ -373,6 +373,18 @@ fn cli() -> Command {
                 ),
         )
         .subcommand(
+            Command::new("health")
+                .about("Report weak, reused, old and expired passwords")
+                .arg(
+                    text(
+                        "max-age-days",
+                        "DAYS",
+                        "Call a password old after this many days (default 365)",
+                    )
+                    .value_parser(value_parser!(u64)),
+                ),
+        )
+        .subcommand(
             Command::new("breach")
                 .about("Check passwords against a downloaded breach list, offline")
                 .subcommand_required(true)
@@ -494,6 +506,7 @@ fn run(m: &ArgMatches) -> Outcome {
         Some(("key", s)) => cmd::vault::key(&ctx, s),
         Some(("backup", s)) => cmd::vault::backup(&ctx, s),
         Some(("import", s)) => cmd::transfer::import(&ctx, s),
+        Some(("health", s)) => cmd::health::health(&ctx, s),
         Some(("breach", s)) => match s.subcommand() {
             Some(("import", b)) => cmd::breach::import(&ctx, b),
             Some(("check", b)) => cmd::breach::check(&ctx, b),

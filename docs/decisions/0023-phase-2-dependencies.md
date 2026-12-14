@@ -21,7 +21,7 @@ default features off:
 | Crate | For | Brought in |
 | --- | --- | --- |
 | `clap` 4 (builder only, no derive) | argument parsing and help | 2a |
-| `zxcvbn` 3 | password strength in the health report | 2b |
+| ~~`zxcvbn` 3~~ | dropped; see ADR 0026 | — |
 | `ssh-key` 0.7 with `ed25519`, `p256`, `p384`, `rsa`, `encryption` | parsing keys for the agent and fingerprints | 2c |
 
 `ssh-key` 0.7 is the release built on the same RustCrypto generation as
@@ -99,5 +99,5 @@ Filled in by the commit that adds each crate.
 
 ## New dependencies
 
-`clap`, `zxcvbn` and `ssh-key`, with the crates they bring in; see the
+`clap` and `ssh-key` (zxcvbn was dropped, ADR 0026), with the crates they bring in; see the
 exemption table.

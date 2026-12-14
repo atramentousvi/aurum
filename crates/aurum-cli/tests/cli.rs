@@ -810,3 +810,42 @@ fn breach_import_refuses_bad_input() {
         .fails_with(1);
     assert!(run.stderr().contains("breach import"));
 }
+
+#[test]
+fn health_reports_weak_reused_and_expired_without_secrets() {
+    let h = Home::new();
+    h.init();
+    h.add("Mail", "/", "password1");
+    h.add("Shop", "/", "Gq7#vL2$mW9!xR4^zT8&");
+    h.add("Forum", "/", "Gq7#vL2$mW9!xR4^zT8&");
+    h.add("Bank", "/", "k3J9xQ2mZ8vB1nL5pR7tY4wE");
+    h.run(
+        &["edit", "Bank", "--expires", "2001-01-01"],
+        &format!("{MASTER}\n"),
+    )
+    .ok();
+    let run = h.run(&["health"], &format!("{MASTER}\n")).ok();
+    let text = run.stdout();
+    assert!(text.contains("Checked 4 passwords"), "{text}");
+    assert!(text.contains("Weak (1):\n  /Mail"), "{text}");
+    assert!(
+        text.contains("Reused, each line one password (1):\n  /Shop, /Forum")
+            || text.contains("Reused, each line one password (1):\n  /Forum, /Shop"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Expired (1):\n  /Bank  (on 2001-01-01)"),
+        "{text}"
+    );
+    assert!(run.stderr().contains("4 entries have no one-time code"));
+
+    let json = h.run(&["health", "--json"], &format!("{MASTER}\n")).ok();
+    let j = json.stdout();
+    assert!(
+        j.contains("\"weak\":1") && j.contains("\"reused\":2") && j.contains("\"expired\":1"),
+        "{j}"
+    );
+    for secret in ["password1", "Gq7#", "k3J9"] {
+        assert!(!j.contains(secret) && !text.contains(secret));
+    }
+}
