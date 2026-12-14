@@ -580,3 +580,105 @@ fn init_can_enroll_a_yubikey_with_the_master_password() {
     // A different key's response does not open the YubiKey slot.
     with_key(&["ls", "--yubikey"], &format!("{MASTER}\n"), "6").fails_with(3);
 }
+
+#[test]
+fn csv_import_maps_columns_and_makes_groups() {
+    let h = Home::new();
+    h.init();
+    let file = h.dir.path().join("in.csv");
+    std::fs::write(
+        &file,
+        "\u{feff}Name,Login,Password,Website,Folder,Notes,OTP,Security answer\r\n\
+         Mail,bob,\"pa,ss\"\"word\",https://mail.example,Personal/Email,\"two\r\nlines\",GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ,blue\r\n\
+         ,carol,hunter2,https://shop.example,,,,\r\n",
+    )
+    .unwrap();
+    let f = file.to_str().unwrap();
+    let dry = h.run(&["import", f, "--dry-run"], "").ok();
+    assert!(dry.stdout().contains("Would import 2 entries"));
+    assert!(dry.stderr().contains("Security answer"));
+    assert!(dry.stderr().contains("hidden custom field"));
+
+    let run = h.run(&["import", f], &format!("{MASTER}\n")).ok();
+    assert!(
+        run.stdout()
+            .contains("Imported 2 entries and made 2 groups")
+    );
+    let pw = h
+        .run(
+            &[
+                "get",
+                "Personal/Email/Mail",
+                "--field",
+                "password",
+                "--show",
+            ],
+            &format!("{MASTER}\n"),
+        )
+        .ok();
+    assert_eq!(pw.stdout(), "pa,ss\"word\n");
+    let ans = h
+        .run(
+            &["get", "Mail", "--field", "Security answer", "--show"],
+            &format!("{MASTER}\n"),
+        )
+        .ok();
+    assert_eq!(ans.stdout(), "blue\n");
+    h.run(&["totp", "Mail"], &format!("{MASTER}\n")).ok();
+    // A row without a title is named after its URL's host.
+    h.run(
+        &["get", "shop.example", "--field", "username"],
+        &format!("{MASTER}\n"),
+    )
+    .ok();
+}
+
+#[test]
+fn malformed_csv_is_refused_with_its_line() {
+    let h = Home::new();
+    h.init();
+    let file = h.dir.path().join("bad.csv");
+    std::fs::write(&file, "title,password\nok,1\nbad\"quote,2\n").unwrap();
+    let run = h
+        .run(&["import", file.to_str().unwrap()], &format!("{MASTER}\n"))
+        .fails_with(1);
+    assert!(run.stderr().contains("line 3"), "{}", run.stderr());
+}
+
+#[test]
+fn export_needs_the_plaintext_flag_and_round_trips() {
+    let h = Home::new();
+    h.init();
+    h.run(&["add", "--new-group", "/Work"], &format!("{MASTER}\n"))
+        .ok();
+    h.add("Wiki", "/Work", "wiki \"secret\", 1");
+    let out = h.dir.path().join("out.csv");
+    let o = out.to_str().unwrap();
+    h.run(&["export", o], &format!("{MASTER}\n")).fails_with(2);
+    assert!(!out.exists());
+    let run = h
+        .run(&["export", o, "--plaintext"], &format!("{MASTER}\n"))
+        .ok();
+    assert!(run.stderr().contains("plain text"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&out).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+    // Never overwrites.
+    h.run(&["export", o, "--plaintext"], &format!("{MASTER}\n"))
+        .fails_with(1);
+
+    // The export imports into a new vault unchanged.
+    let other = Home::new();
+    other.init();
+    other.run(&["import", o], &format!("{MASTER}\n")).ok();
+    let pw = other
+        .run(
+            &["get", "Work/Wiki", "--field", "password", "--show"],
+            &format!("{MASTER}\n"),
+        )
+        .ok();
+    assert_eq!(pw.stdout(), "wiki \"secret\", 1\n");
+}

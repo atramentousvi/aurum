@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 mod cmd;
+mod csv;
 mod failure;
 mod out;
 mod paths;
@@ -372,6 +373,35 @@ fn cli() -> Command {
                 ),
         )
         .subcommand(
+            Command::new("import")
+                .about("Add entries from a CSV file with a header row")
+                .arg(
+                    Arg::new("file")
+                        .value_name("FILE")
+                        .required(true)
+                        .value_parser(value_parser!(PathBuf)),
+                )
+                .arg(text("group", "GROUP", "Put the entries under this group"))
+                .arg(flag(
+                    "dry-run",
+                    "Show how the columns are read, without unlocking or changing anything",
+                )),
+        )
+        .subcommand(
+            Command::new("export")
+                .about("Write every entry to a new CSV file, unencrypted")
+                .arg(
+                    Arg::new("file")
+                        .value_name("FILE")
+                        .required(true)
+                        .value_parser(value_parser!(PathBuf)),
+                )
+                .arg(flag(
+                    "plaintext",
+                    "Confirm that the file will hold every password unencrypted",
+                )),
+        )
+        .subcommand(
             Command::new("upgrade")
                 .about("Migrate an older vault format version")
                 .arg(vault_path_arg()),
@@ -419,6 +449,8 @@ fn run(m: &ArgMatches) -> Outcome {
         Some(("rekey", s)) => cmd::vault::rekey(&ctx, s),
         Some(("key", s)) => cmd::vault::key(&ctx, s),
         Some(("backup", s)) => cmd::vault::backup(&ctx, s),
+        Some(("import", s)) => cmd::transfer::import(&ctx, s),
+        Some(("export", s)) => cmd::transfer::export(&ctx, s),
         Some(("upgrade", s)) => cmd::vault::upgrade(&ctx, s),
         _ => Err(Failure::usage("unknown command; see `aurum --help`")),
     }

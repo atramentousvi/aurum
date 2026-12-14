@@ -4,4 +4,5 @@
 
 pub mod entries;
 pub mod generate;
+pub mod transfer;
 pub mod vault;
