@@ -986,6 +986,16 @@ fn the_ssh_agent_signs_for_openssh() {
     )
     .ok();
 
+    // A key type the agent cannot sign with is refused when stored.
+    let p521 = ssh_data("k_p521");
+    let run = h
+        .run(
+            &["edit", "Hidden", "--ssh-key", p521.to_str().unwrap()],
+            &format!("{MASTER}\n"),
+        )
+        .fails_with(1);
+    assert!(run.stderr().contains("cannot sign with this key type"));
+
     // The socket's folder must be private.
     let open = h.dir.path().join("open");
     std::fs::create_dir(&open).unwrap();

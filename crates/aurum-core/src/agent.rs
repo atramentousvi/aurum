@@ -12,7 +12,7 @@
 use std::io::{self, Read};
 
 use ssh_key::encoding::Encode;
-use ssh_key::{HashAlg, PrivateKey};
+use ssh_key::{Algorithm, EcdsaCurve, HashAlg, PrivateKey};
 use zeroize::Zeroizing;
 
 use crate::model::{Id, Model, SshKey};
@@ -162,11 +162,30 @@ pub enum LoadError {
     Parse,
     /// Encrypted, and the stored passphrase does not open it.
     Passphrase,
+    /// A key type the agent does not sign with (P-521, security-key and
+    /// other types outside the enabled set).
+    Unsupported,
+}
+
+/// The key types this build signs with: Ed25519, ECDSA P-256 and P-384,
+/// and RSA.
+fn supported(key: &PrivateKey) -> bool {
+    matches!(
+        key.algorithm(),
+        Algorithm::Ed25519
+            | Algorithm::Rsa { .. }
+            | Algorithm::Ecdsa {
+                curve: EcdsaCurve::NistP256 | EcdsaCurve::NistP384
+            }
+    )
 }
 
 /// Parses the private key stored in an entry, decrypting it if needed.
 pub fn load(entry: Id, title: &str, k: &SshKey) -> Result<Loaded, LoadError> {
     let parsed = PrivateKey::from_openssh(k.private_key.expose()).map_err(|_| LoadError::Parse)?;
+    if !supported(&parsed) {
+        return Err(LoadError::Unsupported);
+    }
     let key = if parsed.is_encrypted() {
         parsed
             .decrypt(k.passphrase.expose())
@@ -198,6 +217,9 @@ pub fn load(entry: Id, title: &str, k: &SshKey) -> Result<Loaded, LoadError> {
 /// comment inside it.
 pub fn inspect(private: &[u8], passphrase: &[u8]) -> Result<(String, String), LoadError> {
     let parsed = PrivateKey::from_openssh(private).map_err(|_| LoadError::Parse)?;
+    if !supported(&parsed) {
+        return Err(LoadError::Unsupported);
+    }
     if parsed.is_encrypted() {
         // Only to check the passphrase; the result is wiped on drop.
         parsed
@@ -322,6 +344,7 @@ mod tests {
     const P384: &str = include_str!("../tests/data/ssh/k_p384");
     const RSA: &str = include_str!("../tests/data/ssh/k_rsa");
     const RSA_PUB: &str = include_str!("../tests/data/ssh/k_rsa.pub");
+    const P521: &str = include_str!("../tests/data/ssh/k_p521");
 
     fn ssh(private: &str, passphrase: &str, confirm: bool) -> SshKey {
         SshKey {
@@ -459,6 +482,15 @@ mod tests {
         let fp = fingerprint(&line).unwrap();
         assert_eq!(fp, keys(&[(ED, "", false)]).keys[0].fingerprint);
         assert_eq!(fingerprint("junk"), None);
+    }
+
+    #[test]
+    fn keys_the_agent_cannot_sign_with_are_refused() {
+        assert_eq!(inspect(P521.as_bytes(), b""), Err(LoadError::Unsupported));
+        assert_eq!(
+            load(Id::with_v4_bits([1; 16]), "t", &ssh(P521, "", false)).map(|_| ()),
+            Err(LoadError::Unsupported)
+        );
     }
 
     #[test]

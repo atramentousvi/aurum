@@ -87,6 +87,9 @@ fn load(ctx: &Ctx) -> Outcome<Keys> {
             .unwrap_or_default();
         warn(&match why {
             LoadError::Parse => format!("the SSH key of {title} could not be read; skipped"),
+            LoadError::Unsupported => {
+                format!("the SSH key of {title} is of a type the agent does not sign with; skipped")
+            }
             LoadError::Passphrase => {
                 format!("the stored passphrase does not open the SSH key of {title}; skipped")
             }

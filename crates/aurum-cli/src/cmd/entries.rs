@@ -238,6 +238,11 @@ fn read_ssh_key(path: &PathBuf) -> Outcome<SshKey> {
                 "not an OpenSSH private key (ed25519, ECDSA P-256 or P-384, or RSA)",
             ));
         }
+        Err(LoadError::Unsupported) => {
+            return Err(Failure::general(
+                "the agent cannot sign with this key type; use ed25519, ECDSA P-256 or P-384, or RSA",
+            ));
+        }
     };
     Ok(SshKey {
         private_key: SecretBytes::copy_from(&data),
