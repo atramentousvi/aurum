@@ -96,6 +96,17 @@ happens after unlock, because the counter is inside the encrypted body.
   in process listings or shell history.
 - Core dumps and crash dumps are disabled for the process where the OS
   allows it.
+- The SSH agent's socket is `0600` inside a folder only the user can open;
+  on Windows its pipe refuses remote clients and grants access to the
+  user alone, and a second process cannot take over the pipe name.
+
+**Limits of the SSH agent.** Any process running as the user can ask the
+agent to sign while it runs, as with any SSH agent; confirm-on-use asks
+first for the keys that have it. The agent does not check the client's
+credentials beyond the socket and pipe permissions until the Phase 4
+helper. While it runs it holds the decrypted keys it serves; it wipes them
+when it locks after its idle time, but a process killed by a signal or
+Ctrl-C leaves them to the system to free without wiping.
 
 ### 5. Disclosure of memory after the fact
 
