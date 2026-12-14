@@ -6,5 +6,6 @@ pub mod breach;
 pub mod entries;
 pub mod generate;
 pub mod health;
+pub mod shell;
 pub mod transfer;
 pub mod vault;

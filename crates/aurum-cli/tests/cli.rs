@@ -849,3 +849,57 @@ fn health_reports_weak_reused_and_expired_without_secrets() {
         assert!(!j.contains(secret) && !text.contains(secret));
     }
 }
+
+#[test]
+fn the_shell_unlocks_once_and_runs_commands() {
+    let h = Home::new();
+    h.init();
+    let input = format!(
+        "{MASTER}\n\
+         add --title Mail --group / --username bob\n\
+         shell-typed-secret\n\
+         ls\n\
+         get Mail --field password --show\n\
+         get \"Mail\" --json\n\
+         ls --vault /elsewhere\n\
+         init\n\
+         no-such-command\n\
+         get 'unclosed\n\
+         exit\n\
+         ls\n"
+    );
+    let run = h.run(&["shell"], &input).ok();
+    let out = run.stdout();
+    let err = run.stderr();
+    assert!(out.contains("Added Mail"), "{out}\n{err}");
+    assert!(out.contains("Mail  (bob)"), "{out}");
+    assert!(out.contains("shell-typed-secret\n"), "{out}");
+    assert!(out.contains("\"title\":\"Mail\""), "{out}");
+    assert!(
+        err.contains("--vault is not available inside the shell"),
+        "{err}"
+    );
+    assert!(
+        err.contains("`init` is not available inside the shell"),
+        "{err}"
+    );
+    assert!(err.contains("a quote is not closed"), "{err}");
+    assert!(err.contains("Locked."), "{err}");
+    // Commands after exit are not run: only one listing.
+    assert_eq!(out.matches("Mail  (bob)").count(), 1, "{out}");
+    // The change was saved.
+    h.run(
+        &["get", "Mail", "--field", "username"],
+        &format!("{MASTER}\n"),
+    )
+    .ok();
+}
+
+#[test]
+fn the_shell_ends_at_end_of_input_and_needs_the_password() {
+    let h = Home::new();
+    h.init();
+    h.run(&["shell"], "wrong\n").fails_with(3);
+    let run = h.run(&["shell"], &format!("{MASTER}\nls\n")).ok();
+    assert!(run.stderr().contains("Locked."));
+}

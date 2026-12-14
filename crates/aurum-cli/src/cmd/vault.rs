@@ -202,8 +202,10 @@ pub fn info(ctx: &Ctx, m: &ArgMatches) -> Outcome {
 }
 
 pub fn verify(ctx: &Ctx, m: &ArgMatches) -> Outcome {
-    let path = path_arg(ctx, m)?;
-    let vault = ctx.open(&path, false)?;
+    let vault = match m.get_one::<PathBuf>("path") {
+        Some(p) => crate::session::Held::Owned(Box::new(ctx.open(p, false)?)),
+        None => ctx.open_default(false)?,
+    };
     let model = vault.model();
     let mut out = Out::stdout()?;
     if ctx.json {

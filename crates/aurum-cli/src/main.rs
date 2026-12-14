@@ -99,7 +99,7 @@ fn entry_options(c: Command) -> Command {
         ))
 }
 
-fn cli() -> Command {
+pub(crate) fn cli() -> Command {
     Command::new("aurum")
         .version(env!("CARGO_PKG_VERSION"))
         .about(
@@ -398,6 +398,9 @@ fn cli() -> Command {
                 .arg(text("seconds", "N", "Seconds to wait").value_parser(value_parser!(u64))),
         )
         .subcommand(
+            Command::new("shell").about("Unlock once and run several commands; locks when idle"),
+        )
+        .subcommand(
             Command::new("health")
                 .about("Report weak, reused, old and expired passwords")
                 .arg(
@@ -508,6 +511,7 @@ fn context(m: &ArgMatches) -> Outcome<Ctx> {
         accept_rollback: m.get_flag("accept-rollback"),
         settings,
         dirs,
+        shared: None,
     })
 }
 
@@ -517,32 +521,40 @@ fn run(m: &ArgMatches) -> Outcome {
         return clipboard::hold(s);
     }
     let ctx = context(m)?;
+    if let Some(("shell", _)) = m.subcommand() {
+        return cmd::shell::shell(ctx);
+    }
+    dispatch(&ctx, m)
+}
+
+/// Runs the command `m` names.
+pub(crate) fn dispatch(ctx: &Ctx, m: &ArgMatches) -> Outcome {
     match m.subcommand() {
-        Some(("init", s)) => cmd::vault::init(&ctx, s),
-        Some(("info", s)) => cmd::vault::info(&ctx, s),
-        Some(("verify", s)) => cmd::vault::verify(&ctx, s),
-        Some(("ls", s)) => cmd::entries::ls(&ctx, s),
-        Some(("search", s)) => cmd::entries::search(&ctx, s),
-        Some(("add", s)) => cmd::entries::add(&ctx, s),
-        Some(("edit", s)) => cmd::entries::edit(&ctx, s),
-        Some(("rm", s)) => cmd::entries::rm(&ctx, s),
-        Some(("mv", s)) => cmd::entries::mv(&ctx, s),
-        Some(("get", s)) => cmd::entries::get(&ctx, s),
-        Some(("totp", s)) => cmd::entries::totp_cmd(&ctx, s),
-        Some(("gen", s)) => cmd::generate::generate(&ctx, s),
-        Some(("passwd", s)) => cmd::vault::passwd(&ctx, s),
-        Some(("rekey", s)) => cmd::vault::rekey(&ctx, s),
-        Some(("key", s)) => cmd::vault::key(&ctx, s),
-        Some(("backup", s)) => cmd::vault::backup(&ctx, s),
-        Some(("import", s)) => cmd::transfer::import(&ctx, s),
-        Some(("health", s)) => cmd::health::health(&ctx, s),
+        Some(("init", s)) => cmd::vault::init(ctx, s),
+        Some(("info", s)) => cmd::vault::info(ctx, s),
+        Some(("verify", s)) => cmd::vault::verify(ctx, s),
+        Some(("ls", s)) => cmd::entries::ls(ctx, s),
+        Some(("search", s)) => cmd::entries::search(ctx, s),
+        Some(("add", s)) => cmd::entries::add(ctx, s),
+        Some(("edit", s)) => cmd::entries::edit(ctx, s),
+        Some(("rm", s)) => cmd::entries::rm(ctx, s),
+        Some(("mv", s)) => cmd::entries::mv(ctx, s),
+        Some(("get", s)) => cmd::entries::get(ctx, s),
+        Some(("totp", s)) => cmd::entries::totp_cmd(ctx, s),
+        Some(("gen", s)) => cmd::generate::generate(ctx, s),
+        Some(("passwd", s)) => cmd::vault::passwd(ctx, s),
+        Some(("rekey", s)) => cmd::vault::rekey(ctx, s),
+        Some(("key", s)) => cmd::vault::key(ctx, s),
+        Some(("backup", s)) => cmd::vault::backup(ctx, s),
+        Some(("import", s)) => cmd::transfer::import(ctx, s),
+        Some(("health", s)) => cmd::health::health(ctx, s),
         Some(("breach", s)) => match s.subcommand() {
-            Some(("import", b)) => cmd::breach::import(&ctx, b),
-            Some(("check", b)) => cmd::breach::check(&ctx, b),
+            Some(("import", b)) => cmd::breach::import(ctx, b),
+            Some(("check", b)) => cmd::breach::check(ctx, b),
             _ => Err(Failure::usage("see `aurum breach --help`")),
         },
-        Some(("export", s)) => cmd::transfer::export(&ctx, s),
-        Some(("upgrade", s)) => cmd::vault::upgrade(&ctx, s),
+        Some(("export", s)) => cmd::transfer::export(ctx, s),
+        Some(("upgrade", s)) => cmd::vault::upgrade(ctx, s),
         _ => Err(Failure::usage("unknown command; see `aurum --help`")),
     }
 }

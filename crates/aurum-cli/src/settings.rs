@@ -178,6 +178,8 @@ pub struct Settings {
     pub clipboard_clear_seconds: u32,
     /// Argon2 calibration target for new vaults, in milliseconds.
     pub kdf_target_ms: u32,
+    /// Minutes without input before `aurum shell` locks.
+    pub lock_after_minutes: u32,
 }
 
 impl Default for Settings {
@@ -186,12 +188,15 @@ impl Default for Settings {
             vault: None,
             clipboard_clear_seconds: 20,
             kdf_target_ms: 1000,
+            lock_after_minutes: 5,
         }
     }
 }
 
 /// Range of `clipboard_clear_seconds`.
 pub const CLIPBOARD_RANGE: std::ops::RangeInclusive<i64> = 5..=600;
+/// Range of `lock_after_minutes`.
+pub const LOCK_RANGE: std::ops::RangeInclusive<i64> = 1..=120;
 /// Range of `kdf_target_ms`.
 pub const KDF_TARGET_RANGE: std::ops::RangeInclusive<i64> = 250..=10_000;
 
@@ -242,7 +247,14 @@ impl Settings {
                 ("", "kdf_target_ms", Value::Int(n)) if KDF_TARGET_RANGE.contains(&n) => {
                     s.kdf_target_ms = u32::try_from(n).map_err(|_| err("out of range"))?;
                 }
-                ("", "vault" | "clipboard_clear_seconds" | "kdf_target_ms", _) => {
+                ("", "lock_after_minutes", Value::Int(n)) if LOCK_RANGE.contains(&n) => {
+                    s.lock_after_minutes = u32::try_from(n).map_err(|_| err("out of range"))?;
+                }
+                (
+                    "",
+                    "vault" | "clipboard_clear_seconds" | "kdf_target_ms" | "lock_after_minutes",
+                    _,
+                ) => {
                     return Err(err("wrong type or value out of range"));
                 }
                 _ => return Err(err("unknown setting")),

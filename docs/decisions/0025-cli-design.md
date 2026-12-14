@@ -51,8 +51,9 @@ that need hardware (ADR 0012, item 12, deferred that to this phase).
 6. **Settings.** A strict subset of TOML 1.0: comments, tables, basic
    strings, decimal integers and booleans. Unknown keys and duplicate keys
    are errors, the file is capped at 64 KiB, and it never holds secrets.
-   Keys: `vault`, `clipboard_clear_seconds` (default 20, 5 to 600) and
-   `kdf_target_ms` (default 1000, 250 to 10000).
+   Keys: `vault`, `clipboard_clear_seconds` (default 20, 5 to 600),
+   `kdf_target_ms` (default 1000, 250 to 10000) and `lock_after_minutes`
+   (default 5, 1 to 120).
 7. **`init`** refuses an existing file, calibrates Argon2id to
    `kdf_target_ms` unless the cost is given, and adds a recovery code
    unless `--no-recovery`. With `--fido2` or `--yubikey` it also enrolls
@@ -65,7 +66,16 @@ that need hardware (ADR 0012, item 12, deferred that to this phase).
    can only be made by the factor it wraps; `rekey` asks for `--yes` when
    it would remove one. It saves twice, so the `.bak` copy is also under
    the new key and the old key no longer opens anything Aurum wrote.
-9. **Mock security keys.** The `mock-hardware` feature lets the tests use
+9. **`aurum shell`** unlocks once, holding the write lock, and runs
+   commands typed without `aurum` against the open vault; each change is
+   saved as the stand-alone command would save it. Lines split on spaces,
+   with single and double quotes. `init`, `shell` and `ssh-agent`, and the
+   options that choose how to unlock (`--vault`, `--key-file`,
+   `--recovery`, `--fido2`, `--yubikey`, `--accept-rollback`), are refused
+   inside it. It locks (drops and wipes the vault) and exits on `exit`, at
+   end of input, or after `lock_after_minutes` without input; lines are
+   read on a separate thread so the wait can time out.
+10. **Mock security keys.** The `mock-hardware` feature lets the tests use
    `AURUM_MOCK_KEY=<seed>` in place of a real key. It is off by default;
    the review harness checks that the release binary does not contain it
    (CLI-04-NOMOCK).

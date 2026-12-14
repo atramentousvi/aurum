@@ -3,6 +3,8 @@
 //! What every command shares: the global options, settings, the state
 //! file, prompts and unlocking.
 
+use std::cell::{RefCell, RefMut};
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 
 use aurum_core::format::SlotKind;
@@ -32,6 +34,33 @@ pub struct Ctx {
     pub accept_rollback: bool,
     pub settings: Settings,
     pub dirs: Dirs,
+    /// In `aurum shell`, the vault unlocked once for every command.
+    pub shared: Option<RefCell<Vault>>,
+}
+
+/// A vault a command works on: opened for it, or the shell's.
+pub enum Held<'a> {
+    Owned(Box<Vault>),
+    Shared(RefMut<'a, Vault>),
+}
+
+impl Deref for Held<'_> {
+    type Target = Vault;
+    fn deref(&self) -> &Vault {
+        match self {
+            Self::Owned(v) => v,
+            Self::Shared(v) => v,
+        }
+    }
+}
+
+impl DerefMut for Held<'_> {
+    fn deref_mut(&mut self) -> &mut Vault {
+        match self {
+            Self::Owned(v) => v,
+            Self::Shared(v) => v,
+        }
+    }
 }
 
 impl Ctx {
@@ -124,9 +153,15 @@ impl Ctx {
     }
 
     /// Opens the vault named by the options for reading.
-    pub fn open_default(&self, write: bool) -> Outcome<Vault> {
+    pub fn open_default(&self, write: bool) -> Outcome<Held<'_>> {
+        if let Some(shared) = &self.shared {
+            let vault = shared
+                .try_borrow_mut()
+                .map_err(|_| Failure::general("the vault is busy"))?;
+            return Ok(Held::Shared(vault));
+        }
         let path = self.vault_path()?;
-        self.open(&path, write)
+        Ok(Held::Owned(Box::new(self.open(&path, write)?)))
     }
 }
 
