@@ -118,6 +118,29 @@ impl Totp {
         })
     }
 
+    /// An `otpauth://totp/` link holding this configuration, labelled
+    /// "Aurum", for export. It holds the secret and is wiped on drop.
+    pub fn uri(&self) -> SecretBytes {
+        let secret = base32_encode(self.secret.expose());
+        let algorithm = match self.algorithm {
+            Algorithm::Sha1 => "SHA1",
+            Algorithm::Sha256 => "SHA256",
+            Algorithm::Sha512 => "SHA512",
+        };
+        let tail = format!(
+            "&algorithm={algorithm}&digits={}&period={}",
+            self.digits, self.period
+        );
+        let head = b"otpauth://totp/Aurum?secret=";
+        let mut out = crate::secret::SecretBuf::with_capacity(
+            head.len() + secret.expose().len() + tail.len(),
+        );
+        out.extend_from_slice(head);
+        out.extend_from_slice(secret.expose());
+        out.extend_from_slice(tail.as_bytes());
+        SecretBytes::copy_from(out.as_slice())
+    }
+
     /// The secret.
     pub fn secret(&self) -> &SecretBytes {
         &self.secret
@@ -339,6 +362,29 @@ pub fn hotp(key: &[u8], algorithm: Algorithm, counter: u64, digits: u8) -> Resul
     Ok(code)
 }
 
+/// Encodes `bytes` as RFC 4648 Base32, upper case and without padding, the
+/// form `otpauth` links use. The result is wiped on drop.
+pub fn base32_encode(bytes: &[u8]) -> SecretBytes {
+    const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let mut out = crate::secret::SecretBuf::with_capacity(bytes.len().div_ceil(5) * 8);
+    let mut acc: u32 = 0;
+    let mut bits = 0u32;
+    let symbol = |v: u32| ALPHABET.get((v & 31) as usize).copied().unwrap_or(b'A');
+    for &b in bytes {
+        acc = (acc << 8 | u32::from(b)) & 0x1fff;
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            out.push(symbol(acc >> bits));
+        }
+    }
+    if bits > 0 {
+        out.push(symbol(acc << (5 - bits)));
+    }
+    acc.zeroize();
+    SecretBytes::copy_from(out.as_slice())
+}
+
 /// Decodes RFC 4648 Base32 into wiped memory. Letters may be in either
 /// case; spaces are ignored, as people often type secrets in groups.
 /// Padding is optional but must be correct if present, and the encoding
@@ -463,6 +509,44 @@ mod tests {
         assert!(Totp::new(s(), Algorithm::Sha1, 6, 0).is_err());
         assert!(Totp::new(s(), Algorithm::Sha1, 6, MAX_PERIOD + 1).is_err());
         assert!(Totp::new(s(), Algorithm::Sha1, 8, MAX_PERIOD).is_ok());
+    }
+
+    /// RFC 4648 section 10, encoded without padding, as otpauth links use.
+    #[test]
+    fn base32_encodes_rfc4648_vectors() {
+        let cases = [
+            ("", ""),
+            ("MY", "f"),
+            ("MZXQ", "fo"),
+            ("MZXW6", "foo"),
+            ("MZXW6YQ", "foob"),
+            ("MZXW6YTB", "fooba"),
+            ("MZXW6YTBOI", "foobar"),
+        ];
+        for (enc, dec) in cases {
+            assert_eq!(base32_encode(dec.as_bytes()).expose(), enc.as_bytes());
+        }
+    }
+
+    #[test]
+    fn a_totp_round_trips_through_its_uri() {
+        let t = Totp::new(
+            SecretBytes::copy_from(b"12345678901234567890"),
+            Algorithm::Sha256,
+            8,
+            60,
+        )
+        .unwrap();
+        let uri = t.uri();
+        let text = core::str::from_utf8(uri.expose()).unwrap();
+        assert_eq!(
+            text,
+            "otpauth://totp/Aurum?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&algorithm=SHA256&digits=8&period=60"
+        );
+        let (back, _) = Totp::from_uri(text).unwrap();
+        assert_eq!(back.secret().expose(), t.secret().expose());
+        assert_eq!(back.algorithm(), Algorithm::Sha256);
+        assert_eq!((back.digits(), back.period()), (8, 60));
     }
 
     /// RFC 4648 section 10.
