@@ -23,6 +23,7 @@ default features off:
 | `clap` 4 (builder only, no derive) | argument parsing and help | 2a |
 | ~~`zxcvbn` 3~~ | dropped; see ADR 0026 | — |
 | `ssh-key` 0.7 with `ed25519`, `p256`, `p384`, `rsa`, `encryption` | parsing keys for the agent and fingerprints | 2c |
+| `signature` 3 (already brought in by `ssh-key`) | the `Signer` trait `ssh-key` implements | 2c |
 
 `ssh-key` 0.7 is the release built on the same RustCrypto generation as
 Aurum (`sha2` 0.11, `p256` 0.14). Its `rsa` 0.10 has no open advisory;
@@ -69,6 +70,54 @@ Filled in by the commit that adds each crate.
 | clap_builder | 4.6.10 | MIT OR Apache-2.0 | clap |
 | clap_lex | 1.1.2 | MIT OR Apache-2.0 | clap_builder |
 | anstyle | 1.0.15 | MIT OR Apache-2.0 | clap_builder |
+| aes-gcm | 0.11.1 | Apache-2.0 OR MIT | ssh-key |
+| bcrypt-pbkdf | 0.11.0 | MIT OR Apache-2.0 | ssh-key |
+| blowfish | 0.10.0 | MIT OR Apache-2.0 | ssh-key |
+| byteorder | 1.5.1 | Unlicense OR MIT | ssh-key |
+| crypto-primes | 0.7.2 | Apache-2.0 OR MIT | ssh-key |
+| ctr | 0.10.1 | MIT OR Apache-2.0 | ssh-key |
+| curve25519-dalek | 5.1.0 | BSD-3-Clause | ssh-key |
+| curve25519-dalek-derive | 0.1.1 | MIT/Apache-2.0 | ssh-key |
+| des | 0.9.0 | MIT OR Apache-2.0 | ssh-key |
+| ecdsa | 0.17.1 | Apache-2.0 OR MIT | ssh-key |
+| ed25519 | 3.0.0 | Apache-2.0 OR MIT | ssh-key |
+| ed25519-dalek | 3.0.0 | BSD-3-Clause | ssh-key |
+| fiat-crypto | 0.3.0 | MIT OR Apache-2.0 OR BSD-1-Clause | ssh-key |
+| ghash | 0.6.0 | Apache-2.0 OR MIT | ssh-key |
+| keccak | 0.2.2 | Apache-2.0 OR MIT | ssh-key |
+| ml-dsa | 0.1.3 | Apache-2.0 OR MIT | ssh-key |
+| module-lattice | 0.2.7 | Apache-2.0 OR MIT | ssh-key |
+| p384 | 0.14.0 | Apache-2.0 OR MIT | ssh-key |
+| pbkdf2 | 0.13.0 | MIT OR Apache-2.0 | ssh-key |
+| pem-rfc7468 | 1.0.0 | Apache-2.0 OR MIT | ssh-key |
+| pkcs8 | 0.11.0 | Apache-2.0 OR MIT | ssh-key |
+| polyval | 0.7.3 | Apache-2.0 OR MIT | ssh-key |
+| proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | ssh-key |
+| quote | 1.0.47 | MIT OR Apache-2.0 | ssh-key |
+| rfc6979 | 0.6.0 | Apache-2.0 OR MIT | ssh-key |
+| rsa | 0.10.0 | MIT OR Apache-2.0 | ssh-key |
+| rustc_version | 0.4.1 | MIT OR Apache-2.0 | ssh-key |
+| semver | 1.0.28 | MIT OR Apache-2.0 | ssh-key |
+| serde | 1.0.230 | MIT OR Apache-2.0 | ssh-key |
+| serde_core | 1.0.230 | MIT OR Apache-2.0 | ssh-key |
+| serde_derive | 1.0.230 | MIT OR Apache-2.0 | ssh-key |
+| serdect | 0.4.3 | Apache-2.0 OR MIT | ssh-key |
+| shake | 0.1.0 | MIT OR Apache-2.0 | ssh-key |
+| signature | 3.0.0 | Apache-2.0 OR MIT | ssh-key |
+| spki | 0.8.1 | Apache-2.0 OR MIT | ssh-key |
+| sponge-cursor | 0.1.0 | MIT OR Apache-2.0 | ssh-key |
+| ssh-cipher | 0.4.0 | Apache-2.0 OR MIT | ssh-key |
+| ssh-derive | 0.4.1 | Apache-2.0 OR MIT | ssh-key |
+| ssh-encoding | 0.4.1 | Apache-2.0 OR MIT | ssh-key |
+| ssh-key | 0.7.0 | Apache-2.0 OR MIT | ssh-key |
+| syn | 2.0.119 | MIT OR Apache-2.0 | ssh-key |
+| syn | 3.0.10 | MIT OR Apache-2.0 | ssh-key |
+| unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | ssh-key |
+
+`ssh-key` brought 43 crates into `Cargo.lock`, more than the 35
+estimated: 31 are built with the features chosen, and the other 12 belong
+to features that are off but are still locked and vetted. Build-time
+crates (`proc-macro2`, `quote`, `syn`, `serde_derive`) are among them.
 
 ## Sources
 

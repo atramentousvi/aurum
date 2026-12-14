@@ -7,6 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod agent;
 pub mod breach;
 mod cbor;
 pub mod crypto;
