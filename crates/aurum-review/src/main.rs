@@ -56,7 +56,7 @@ const SUITES: &[(&str, &str)] = &[
     ),
     (
         "frontend",
-        "command-line and desktop apps (BLOCKED until built)",
+        "command-line app checks; desktop app BLOCKED until built",
     ),
     ("planned", "roadmap features not built yet (BLOCKED)"),
     (
@@ -222,7 +222,8 @@ fn review(opts: &Options) -> std::io::Result<bool> {
             "robustness" => vault::robustness(&mut rec),
             "hardware" => vault::discovery(&mut rec),
             "offline" => suites::offline(&mut rec),
-            "frontend" | "planned" => suites::planned(&mut rec, suite),
+            "frontend" => suites::frontend(&mut rec),
+            "planned" => suites::planned(&mut rec, suite),
             "audit" => audit(&mut rec, all),
             _ => {}
         }
