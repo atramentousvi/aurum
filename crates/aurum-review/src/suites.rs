@@ -926,13 +926,21 @@ pub fn frontend(rec: &mut Recorder) {
                 detail,
                 vec![run.transcript],
             );
+        } else if !cfg!(unix) {
+            rec.record(
+                "CLI-02-PTY",
+                "aurum-cli: hidden prompts do not echo on a terminal",
+                &["CLI-02"],
+                Status::NotRun,
+                "needs a Unix pseudo-terminal; the Windows console path is checked by hand",
+            );
         } else {
             rec.record(
                 "CLI-02-PTY",
                 "aurum-cli: hidden prompts do not echo on a terminal",
                 &["CLI-02"],
                 Status::Skip,
-                "needs a Unix pseudo-terminal and python3; the Windows console path is checked by hand",
+                "needs python3",
             );
         }
     }
