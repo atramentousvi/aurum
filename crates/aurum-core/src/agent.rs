@@ -193,6 +193,29 @@ pub fn load(entry: Id, title: &str, k: &SshKey) -> Result<Loaded, LoadError> {
     })
 }
 
+/// Checks a private key file before it is stored: it must parse and, if
+/// encrypted, open with `passphrase`. Returns its public key line and the
+/// comment inside it.
+pub fn inspect(private: &[u8], passphrase: &[u8]) -> Result<(String, String), LoadError> {
+    let parsed = PrivateKey::from_openssh(private).map_err(|_| LoadError::Parse)?;
+    if parsed.is_encrypted() {
+        // Only to check the passphrase; the result is wiped on drop.
+        parsed
+            .decrypt(passphrase)
+            .map_err(|_| LoadError::Passphrase)?;
+    }
+    let public = parsed.public_key();
+    let line = public.to_openssh().map_err(|_| LoadError::Parse)?;
+    Ok((line, parsed.comment().as_str_lossy().to_owned()))
+}
+
+/// The SHA-256 fingerprint of a public key line, if it parses.
+pub fn fingerprint(public_line: &str) -> Option<String> {
+    ssh_key::PublicKey::from_openssh(public_line.trim())
+        .ok()
+        .map(|k| k.fingerprint(HashAlg::Sha256).to_string())
+}
+
 /// The keys an agent serves.
 #[derive(Debug, Default)]
 pub struct Keys {
@@ -420,6 +443,22 @@ mod tests {
             load(Id::with_v4_bits([0; 16]), "t", &ssh("not a key", "", false)).unwrap_err(),
             LoadError::Parse
         );
+    }
+
+    #[test]
+    fn keys_are_inspected_before_storing() {
+        let (line, comment) = inspect(ED.as_bytes(), b"").unwrap();
+        assert_eq!(line, ED_PUB.trim());
+        assert_eq!(comment, "test ed25519");
+        assert!(inspect(P384.as_bytes(), b"pass phrase").is_ok());
+        assert_eq!(
+            inspect(P384.as_bytes(), b"nope"),
+            Err(LoadError::Passphrase)
+        );
+        assert_eq!(inspect(b"junk", b""), Err(LoadError::Parse));
+        let fp = fingerprint(&line).unwrap();
+        assert_eq!(fp, keys(&[(ED, "", false)]).keys[0].fingerprint);
+        assert_eq!(fingerprint("junk"), None);
     }
 
     #[test]
