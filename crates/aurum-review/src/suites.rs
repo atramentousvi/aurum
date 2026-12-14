@@ -484,6 +484,13 @@ const NET_SYMBOLS: &[&str] = &[
     "gethostbyname_r",
     "getnameinfo",
 ];
+/// The socket functions a Unix-socket server needs. Only the SSH agent
+/// program may import these, and OFF-AGENT checks at run time that every
+/// socket it opens is a Unix socket (ADR 0028). The resolver functions and
+/// sendto/recvfrom stay forbidden for it too.
+const UNIX_SOCKET_SYMBOLS: &[&str] = &["socket", "connect", "bind", "listen", "accept", "accept4"];
+/// The program allowed `UNIX_SOCKET_SYMBOLS`.
+const AGENT_BIN: &str = "aurum-ssh-agent";
 /// Windows DLLs that provide networking.
 const NET_DLLS: &[&str] = &[
     "ws2_32.dll",
@@ -516,12 +523,14 @@ pub fn offline(rec: &mut Recorder) {
     );
     let mut bins = vec![
         release.join(format!("aurum{exe}")),
+        release.join(format!("{AGENT_BIN}{exe}")),
         release.join(format!("aurum-gui{exe}")),
     ];
     if let Ok(me) = std::env::current_exe() {
         bins.push(me);
     }
-    if !built.ok() {
+    let built_ok = built.ok();
+    if !built_ok {
         rec.record_with(
             "OFF-IMPORTS",
             "release binaries import no networking functions",
@@ -575,7 +584,9 @@ pub fn offline(rec: &mut Recorder) {
                 for line in run.stdout.lines() {
                     let name = line.split_whitespace().last().unwrap_or_default();
                     let base = name.split('@').next().unwrap_or_default();
-                    if NET_SYMBOLS.contains(&base) {
+                    let agent = b.file_stem().is_some_and(|n| n == AGENT_BIN);
+                    let allowed = agent && UNIX_SOCKET_SYMBOLS.contains(&base);
+                    if NET_SYMBOLS.contains(&base) && !allowed {
                         found.push(format!(
                             "{base} in {}",
                             b.file_name()
@@ -593,7 +604,7 @@ pub fn offline(rec: &mut Recorder) {
         };
         rec.record_with(
             "OFF-IMPORTS",
-            "release binaries import no networking function from libc",
+            "release binaries import no networking function from libc (the SSH agent: Unix-socket functions only)",
             &["SEC-01"],
             status,
             format!("{read} of {} binaries read; found {found:?}", bins.len()),
@@ -606,6 +617,55 @@ pub fn offline(rec: &mut Recorder) {
             &["SEC-01"],
             Status::Skip,
             "nm (binutils) is not installed",
+        );
+    }
+
+    // At run time: the SSH agent opens only Unix sockets.
+    let agent_title = "the SSH agent, used by OpenSSH under strace, opens only Unix sockets";
+    if !cfg!(target_os = "linux") {
+        rec.record(
+            "OFF-AGENT",
+            agent_title,
+            &["SEC-01"],
+            Status::NotRun,
+            "strace is a Linux tool; the Windows agent uses a named pipe and imports no networking DLL",
+        );
+    } else if !(rec.have("strace", "-V") && rec.have("ssh", "-V")) {
+        rec.record(
+            "OFF-AGENT",
+            agent_title,
+            &["SEC-01"],
+            Status::Skip,
+            "needs strace and the OpenSSH client",
+        );
+    } else {
+        let script = rec.repo.join("ci").join("ssh-agent-check.sh");
+        let keys = rec
+            .repo
+            .join("crates")
+            .join("aurum-core")
+            .join("tests")
+            .join("data")
+            .join("ssh");
+        let aurum = release.join(format!("aurum{exe}"));
+        let run = rec.run(
+            "bash",
+            &[
+                &script.to_string_lossy(),
+                &aurum.to_string_lossy(),
+                &keys.to_string_lossy(),
+            ],
+            &rec.repo.clone(),
+            MIN * 2,
+        );
+        let ok = built_ok && run.ok() && run.stdout.contains("all AF_UNIX");
+        rec.record_with(
+            "OFF-AGENT",
+            agent_title,
+            &["SEC-01"],
+            if ok { Status::Pass } else { Status::Fail },
+            if ok { String::new() } else { run.why_failed() },
+            vec![run.transcript],
         );
     }
 
@@ -685,46 +745,419 @@ pub fn offline(rec: &mut Recorder) {
     );
 }
 
+/// The commands in the brief's CLI table, plus the interactive shell.
+const CLI_COMMANDS: &[&str] = &[
+    "init",
+    "info",
+    "verify",
+    "add",
+    "edit",
+    "rm",
+    "mv",
+    "ls",
+    "search",
+    "get",
+    "totp",
+    "gen",
+    "health",
+    "breach",
+    "key",
+    "passwd",
+    "rekey",
+    "backup",
+    "import",
+    "export",
+    "ssh-agent",
+    "upgrade",
+    "shell",
+];
+
+/// Words that name a secret. No option with one of these in its name may
+/// take a value: secrets come only from prompts or standard input.
+const SECRET_WORDS: &[&str] = &["password", "passphrase", "pin", "secret", "recovery", "otp"];
+
+/// The subcommand names a `--help` page lists under "Commands:".
+fn help_commands(help: &str) -> Vec<String> {
+    help.lines()
+        .skip_while(|l| !l.starts_with("Commands:"))
+        .skip(1)
+        .take_while(|l| l.starts_with("  "))
+        .filter_map(|l| l.split_whitespace().next())
+        .filter(|c| *c != "help")
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Options whose names hold a secret word but whose values are not
+/// secrets: the name of a field whose value is then prompted for, and the
+/// number (1 or 2) of a YubiKey's OTP slot.
+const NOT_SECRET_VALUES: &[&str] = &["secret-field", "otp-slot"];
+
+/// Options on a `--help` page that take a value and whose name holds a
+/// secret word, such as `--password <P>`.
+fn secret_value_options(help: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for line in help.lines() {
+        let mut words = line.split_whitespace().peekable();
+        while let Some(w) = words.next() {
+            let Some(name) = w.strip_prefix("--") else {
+                continue;
+            };
+            let name = name.trim_end_matches(',');
+            let takes_value = words.peek().is_some_and(|n| n.starts_with('<'));
+            if takes_value
+                && SECRET_WORDS.iter().any(|s| name.contains(s))
+                && !NOT_SECRET_VALUES.contains(&name)
+            {
+                found.push(format!("--{name}"));
+            }
+        }
+    }
+    found
+}
+
+/// The command-line app, from outside: its commands, its prompts, and its
+/// hardware unlock path with the mock key.
+pub fn frontend(rec: &mut Recorder) {
+    let repo = rec.repo.clone();
+    let built = rec.run(
+        "cargo",
+        &["build", "--locked", "-p", "aurum-cli"],
+        &repo,
+        MIN * 30,
+    );
+    let bin = repo
+        .join("target")
+        .join("debug")
+        .join(format!("aurum{}", std::env::consts::EXE_SUFFIX));
+    let built_ok = built.ok();
+    if !built_ok {
+        rec.record_with(
+            "CLI-01",
+            "aurum-cli: every command in the brief's CLI table",
+            &["CLI-01"],
+            Status::Fail,
+            built.why_failed(),
+            vec![built.transcript],
+        );
+    } else {
+        let bin_s = bin.display().to_string();
+        let top = rec.run(&bin_s, &["--help"], &repo, MIN);
+        let have = help_commands(&top.stdout);
+        let missing: Vec<&str> = CLI_COMMANDS
+            .iter()
+            .copied()
+            .filter(|c| !have.iter().any(|h| h == c))
+            .collect();
+        let tests = rec.run(
+            "cargo",
+            &[
+                "test",
+                "--locked",
+                "-p",
+                "aurum-cli",
+                "--all-features",
+                "--test",
+                "cli",
+            ],
+            &repo,
+            MIN * 30,
+        );
+        let detail = if !missing.is_empty() {
+            format!("missing: {}", missing.join(", "))
+        } else if !tests.ok() {
+            format!("integration tests: {}", tests.why_failed())
+        } else {
+            String::new()
+        };
+        rec.record_with(
+            "CLI-01",
+            "aurum-cli: every command in the brief's CLI table, integration tests pass",
+            &["CLI-01"],
+            if detail.is_empty() {
+                Status::Pass
+            } else {
+                Status::Fail
+            },
+            detail,
+            vec![top.transcript, tests.transcript],
+        );
+
+        // Every help page, one level of subcommands deep (`key add`).
+        let mut pages = vec![(String::new(), top.stdout.clone())];
+        for c in &have {
+            let page = rec.run(&bin_s, &[c, "--help"], &repo, MIN);
+            for sub in help_commands(&page.stdout) {
+                let p = rec.run(&bin_s, &[c, &sub, "--help"], &repo, MIN);
+                pages.push((format!("{c} {sub}"), p.stdout));
+            }
+            pages.push((c.clone(), page.stdout));
+        }
+        let bad: Vec<String> = pages
+            .iter()
+            .flat_map(|(c, h)| {
+                secret_value_options(h)
+                    .into_iter()
+                    .map(move |o| format!("{c} {o}"))
+            })
+            .collect();
+        rec.expect(
+            "CLI-02-ARGV",
+            "aurum-cli: no option takes a secret as its value",
+            &["CLI-02"],
+            bad.is_empty(),
+            format!("options taking a secret: {}", bad.join(", ")),
+        );
+
+        let script = repo.join("ci").join("hidden-input-check.py");
+        if cfg!(unix) && rec.have("python3", "--version") {
+            let script_s = script.display().to_string();
+            let run = rec.run("python3", &["-I", &script_s, &bin_s], &repo, MIN * 2);
+            let detail = if run.ok() {
+                String::new()
+            } else {
+                run.why_failed()
+            };
+            rec.record_with(
+                "CLI-02-PTY",
+                "aurum-cli: hidden prompts do not echo on a terminal",
+                &["CLI-02"],
+                if run.ok() { Status::Pass } else { Status::Fail },
+                detail,
+                vec![run.transcript],
+            );
+        } else if !cfg!(unix) {
+            rec.record(
+                "CLI-02-PTY",
+                "aurum-cli: hidden prompts do not echo on a terminal",
+                &["CLI-02"],
+                Status::NotRun,
+                "needs a Unix pseudo-terminal; the Windows console path is checked by hand",
+            );
+        } else {
+            rec.record(
+                "CLI-02-PTY",
+                "aurum-cli: hidden prompts do not echo on a terminal",
+                &["CLI-02"],
+                Status::Skip,
+                "needs python3",
+            );
+        }
+    }
+
+    // CLI-03: the clipboard, on an X server of its own.
+    let clip_title = "clipboard copy clears after the set time, only if unchanged";
+    if built_ok && cfg!(unix) && rec.have("xvfb-run", "--help") && rec.have("xclip", "-version") {
+        let script = repo
+            .join("ci")
+            .join("clipboard-check.sh")
+            .display()
+            .to_string();
+        let run = rec.run(
+            "xvfb-run",
+            &["-a", "bash", &script, &bin.display().to_string()],
+            &repo,
+            MIN * 2,
+        );
+        let detail = if run.ok() {
+            String::new()
+        } else {
+            run.why_failed()
+        };
+        rec.record_with(
+            "CLI-03",
+            clip_title,
+            &["CLI-03"],
+            if run.ok() { Status::Pass } else { Status::Fail },
+            detail,
+            vec![run.transcript],
+        );
+    } else if !cfg!(unix) {
+        rec.record(
+            "CLI-03",
+            clip_title,
+            &["CLI-03"],
+            Status::NotRun,
+            "runs on Linux under Xvfb; the Windows clipboard is checked by hand",
+        );
+    } else {
+        rec.record(
+            "CLI-03",
+            clip_title,
+            &["CLI-03"],
+            Status::Skip,
+            "needs a built aurum, xvfb-run and xclip",
+        );
+    }
+
+    let hw = rec.run(
+        "cargo",
+        &[
+            "test",
+            "--locked",
+            "-p",
+            "aurum-cli",
+            "--features",
+            "mock-hardware",
+            "--test",
+            "cli",
+            "--",
+            "--exact",
+            "a_security_key_slot_unlocks_the_vault",
+        ],
+        &repo,
+        MIN * 30,
+    );
+    let ran = hw.stdout.contains("1 passed");
+    let detail = if hw.ok() && ran {
+        String::new()
+    } else if hw.ok() {
+        "the hardware test did not run".to_owned()
+    } else {
+        hw.why_failed()
+    };
+    rec.record_with(
+        "CLI-04",
+        "aurum-cli: unlock with a (mock) security key, PIN prompt and touch",
+        &["CLI-04"],
+        if detail.is_empty() {
+            Status::Pass
+        } else {
+            Status::Fail
+        },
+        detail,
+        vec![hw.transcript],
+    );
+
+    // CLI-05: the health report and the breach index, end to end.
+    let hb = rec.run(
+        "cargo",
+        &[
+            "test",
+            "--locked",
+            "-p",
+            "aurum-cli",
+            "--all-features",
+            "--test",
+            "cli",
+            "--",
+            "health",
+            "breach",
+        ],
+        &repo,
+        MIN * 30,
+    );
+    let ran = hb.stdout.contains("4 passed");
+    let detail = if hb.ok() && ran {
+        String::new()
+    } else if hb.ok() {
+        format!("expected 4 health and breach tests: {}", hb.tail(2))
+    } else {
+        hb.why_failed()
+    };
+    rec.record_with(
+        "CLI-05",
+        "aurum-cli: health report, offline breach import and check",
+        &["CLI-05"],
+        if detail.is_empty() {
+            Status::Pass
+        } else {
+            Status::Fail
+        },
+        detail,
+        vec![hb.transcript],
+    );
+
+    // CLI-06: the agent against the real OpenSSH client tools.
+    let agent_title = "ssh-agent lists and signs for OpenSSH; confirm-on-use refuses";
+    if cfg!(unix) && rec.have("ssh", "-V") {
+        let ag = rec.run(
+            "cargo",
+            &[
+                "test",
+                "--locked",
+                "-p",
+                "aurum-cli",
+                "--all-features",
+                "--test",
+                "cli",
+                "--",
+                "ssh_agent",
+                "--nocapture",
+            ],
+            &repo,
+            MIN * 30,
+        );
+        let ran = ag.stdout.contains("1 passed") && !ag.stderr.contains("skipping");
+        let detail = if ag.ok() && ran {
+            String::new()
+        } else if ag.ok() {
+            format!("the OpenSSH agent test did not run: {}", ag.tail(2))
+        } else {
+            ag.why_failed()
+        };
+        rec.record_with(
+            "CLI-06",
+            agent_title,
+            &["CLI-06"],
+            if detail.is_empty() {
+                Status::Pass
+            } else {
+                Status::Fail
+            },
+            detail,
+            vec![ag.transcript],
+        );
+    } else if !cfg!(unix) {
+        rec.record(
+            "CLI-06",
+            agent_title,
+            &["CLI-06"],
+            Status::NotRun,
+            "the OpenSSH test uses a Unix socket; the Windows pipe is checked by hand",
+        );
+    } else {
+        rec.record(
+            "CLI-06",
+            agent_title,
+            &["CLI-06"],
+            Status::Skip,
+            "needs the OpenSSH client",
+        );
+    }
+
+    // The mock exists only for tests; a release build must not contain it.
+    let release = rec.run(
+        "cargo",
+        &["build", "--release", "--locked", "-p", "aurum-cli"],
+        &repo,
+        MIN * 30,
+    );
+    let rel_bin = repo
+        .join("target")
+        .join("release")
+        .join(format!("aurum{}", std::env::consts::EXE_SUFFIX));
+    let clean = release.ok()
+        && fs::read(&rel_bin).is_ok_and(|b| !b.windows(14).any(|w| w == b"AURUM_MOCK_KEY"));
+    rec.expect(
+        "CLI-04-NOMOCK",
+        "release aurum binary has no mock security key",
+        &["CLI-04"],
+        clean,
+        if release.ok() {
+            "the release binary contains AURUM_MOCK_KEY".to_owned()
+        } else {
+            release.why_failed()
+        },
+    );
+
+    planned(rec, "frontend");
+}
+
 /// Features the roadmap promises that do not exist yet. Each stays listed
 /// as BLOCKED until a check replaces it, so the review never claims more
 /// than it covers.
 pub const PLANNED: &[(&str, &str, &str, &str)] = &[
-    (
-        "CLI-01",
-        "frontend",
-        "aurum-cli: every command in the brief's CLI table",
-        "Phase 2",
-    ),
-    (
-        "CLI-02",
-        "frontend",
-        "aurum-cli: secrets prompted without echo, never taken from argv",
-        "Phase 2",
-    ),
-    (
-        "CLI-03",
-        "frontend",
-        "clipboard copy clears after 20 s, only if unchanged",
-        "Phase 2",
-    ),
-    (
-        "CLI-04",
-        "frontend",
-        "aurum-cli: hardware unlock prompts (PIN, touch)",
-        "Phase 2",
-    ),
-    (
-        "CLI-05",
-        "frontend",
-        "aurum-cli: health report and offline breach import",
-        "Phase 2",
-    ),
-    (
-        "CLI-06",
-        "frontend",
-        "ssh-agent, tested against OpenSSH",
-        "Phase 2",
-    ),
     (
         "GUI-01",
         "frontend",

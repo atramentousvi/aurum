@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The `aurum` command-line application. Commands arrive in Phase 2.
+//! `aurum`: the Aurum command-line application.
 
 #![forbid(unsafe_code)]
 
-fn main() {}
+fn main() -> std::process::ExitCode {
+    aurum_cli::main_aurum()
+}

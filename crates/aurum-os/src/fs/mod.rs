@@ -13,7 +13,7 @@ mod unix;
 use unix as imp;
 
 #[cfg(windows)]
-mod windows;
+pub(crate) mod windows;
 #[cfg(windows)]
 use windows as imp;
 
@@ -26,6 +26,26 @@ use windows as imp;
 /// permissions are inherited from the directory.
 pub fn create_private_file(path: &Path) -> io::Result<File> {
     imp::create_private_file(path)
+}
+
+/// Creates `path` and any missing parents. On Unix each directory created
+/// gets mode `0700`; existing directories are left as they are. On Windows
+/// the directories inherit the ACL of their parent, which for the per-user
+/// application-data folders is already limited to the user; the files Aurum
+/// puts there are created private by [`create_private_file`] in any case.
+pub fn create_private_dir_all(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(path)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(path)
+    }
 }
 
 /// Atomically replaces `to` with `from` and makes the rename durable.
@@ -41,6 +61,23 @@ pub fn durable_replace(from: &Path, to: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+
+    #[test]
+    fn private_directories_are_created_with_parents() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a").join("b");
+        create_private_dir_all(&path).unwrap();
+        create_private_dir_all(&path).unwrap();
+        assert!(path.is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for p in [dir.path().join("a"), path] {
+                let mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o700);
+            }
+        }
+    }
 
     #[test]
     fn creates_file_and_refuses_existing() {

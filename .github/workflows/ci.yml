@@ -52,6 +52,24 @@ jobs:
       - name: Test
         run: cargo test --workspace --all-features --locked --no-fail-fast
 
+      - name: Hidden input on a terminal
+        if: runner.os == 'Linux'
+        run: |
+          cargo build -p aurum-cli --locked
+          python3 -I ci/hidden-input-check.py target/debug/aurum
+
+      - name: Clipboard copy and clear on X11
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb xclip
+          xvfb-run -a bash ci/clipboard-check.sh target/debug/aurum
+
+      - name: SSH agent opens only Unix sockets
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends strace openssh-client
+          bash ci/ssh-agent-check.sh target/debug/aurum crates/aurum-core/tests/data/ssh
+
       - name: Network ban, source scan
         run: |
           bash ci/no-network.sh --self-test
@@ -146,9 +164,11 @@ jobs:
       - name: Python packages for the reference vectors
         run: python -m pip install --disable-pip-version-check "argon2-cffi==${ARGON2_CFFI_VERSION}" "pynacl==${PYNACL_VERSION}"
 
-      - name: strace (Linux)
+      # strace for the offline checks; Xvfb and xclip for the clipboard
+      # check (CLI-03); the OpenSSH client for the agent checks.
+      - name: Review tools (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get install -y --no-install-recommends strace
+        run: sudo apt-get install -y --no-install-recommends strace xvfb xclip openssh-client
 
       - name: Cache CI tools (Linux)
         if: runner.os == 'Linux'

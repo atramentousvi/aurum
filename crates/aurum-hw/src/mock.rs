@@ -90,6 +90,22 @@ impl MockFactor {
         id
     }
 
+    /// Gives the device the first `count` credentials it would make, as if
+    /// they had been enrolled earlier; the next enrollment still makes the
+    /// first one again. A real key keeps its
+    /// credentials between runs; this lets a fresh process stand in for
+    /// one in end-to-end tests.
+    pub fn remember_credentials(&self, id: &DeviceId, count: u32) {
+        self.with(id, |d| {
+            for n in 1..=count {
+                let c = digest(&[b"aurum-mock/cred", &d.seed, &n.to_be_bytes()]);
+                if !d.credentials.iter().any(|x| x.as_slice() == c) {
+                    d.credentials.push(c.to_vec());
+                }
+            }
+        });
+    }
+
     /// Removes a device from the bus. Its credentials are kept.
     pub fn unplug(&self, id: &DeviceId) {
         self.with(id, |d| d.present = false);

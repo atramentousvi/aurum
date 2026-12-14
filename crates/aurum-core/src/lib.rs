@@ -7,6 +7,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod agent;
+pub mod breach;
 mod cbor;
 pub mod crypto;
 pub mod error;
@@ -17,6 +19,7 @@ pub mod model;
 pub mod recovery;
 pub mod secret;
 pub mod state;
+pub mod strength;
 mod test_vector;
 pub mod totp;
 pub mod vault;

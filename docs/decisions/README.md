@@ -31,3 +31,9 @@ anything that could not be verified when it was written.
 | [0020](0020-totp.md) | TOTP codes, Base32 secrets and otpauth links | Accepted |
 | [0021](0021-generator-and-wordlist.md) | Password generator and the EFF word list | Accepted |
 | [0022](0022-entry-model.md) | Entry model and the vault body | Accepted |
+| [0023](0023-phase-2-dependencies.md) | Phase 2 dependencies, own code and vet exemptions | Accepted |
+| [0024](0024-offline-breach-check.md) | Offline breach check from the Pwned Passwords list | Accepted |
+| [0025](0025-cli-design.md) | Command-line app design | Accepted |
+| [0026](0026-password-health.md) | Password health with an estimator written here | Accepted |
+| [0027](0027-clipboard.md) | Clipboard copy and clear | Accepted |
+| [0028](0028-ssh-agent.md) | SSH agent | Accepted |

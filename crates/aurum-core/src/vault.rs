@@ -263,6 +263,84 @@ impl Vault {
         })
     }
 
+    /// Reads a vault's plaintext header without unlocking it: format
+    /// version, Argon2 cost and the kinds of key slot. Nothing in it is
+    /// secret, and the payload is not read past the size check.
+    pub fn inspect(path: &Path) -> Result<Header> {
+        let file = fsio::read_limited(path, format::MAX_FILE_LEN)?;
+        Ok(format::parse(&file)?.header)
+    }
+
+    /// Where the vault is stored.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Rotates the vault key: a new random vault key and a new Argon2 salt,
+    /// with every key slot replaced by one password slot (and, if
+    /// `recovery` is set, a new recovery slot whose code must be confirmed
+    /// before saving). Hardware slots cannot be rewrapped without each key
+    /// and are removed; enroll them again afterwards.
+    ///
+    /// The payload is re-encrypted under the new key at the next save. The
+    /// file kept as `.bak` by that save is still the old version under the
+    /// old key, so callers should save twice.
+    pub fn rekey(
+        &mut self,
+        password: &[u8],
+        key_file: Option<&Path>,
+        recovery: bool,
+    ) -> Result<Option<RecoveryCode>> {
+        if self.is_read_only() {
+            return Err(Error::ReadOnly);
+        }
+        let vault_key = Key32::random()?;
+        let kdf = KdfParams {
+            cost: self.header.kdf.cost,
+            salt: crypto::random_array::<32>()?,
+        };
+        let mut slots = vec![password_slot(
+            &self.header.vault_id,
+            &kdf,
+            &vault_key,
+            password,
+            key_file,
+        )?];
+        let mut pending = None;
+        let mut code = None;
+        if recovery {
+            let (secret, c) = recovery::generate()?;
+            slots.push(recovery_slot(&self.header.vault_id, &vault_key, &secret)?);
+            pending = Some(secret);
+            code = Some(c);
+        }
+        self.header.kdf = kdf;
+        self.header.slots = slots;
+        self.vault_key = vault_key;
+        self.pending_recovery = pending;
+        Ok(code)
+    }
+
+    /// Writes an encrypted copy of the vault, as last saved or edited, to
+    /// `dest`: the same key slots, so it unlocks with the same factors, and
+    /// the same save counter, so it opens without a rollback warning. The
+    /// file is created readable by the owner only. An existing file is
+    /// never replaced.
+    pub fn backup_to(&self, dest: &Path) -> Result<()> {
+        if self.pending_recovery.is_some() {
+            return Err(Error::RecoveryUnconfirmed);
+        }
+        if dest.exists() {
+            return Err(Error::Io(std::io::Error::from(
+                std::io::ErrorKind::AlreadyExists,
+            )));
+        }
+        let mut header = self.header.clone();
+        header.payload_nonce = crypto::random_array::<24>()?;
+        let bytes = format::seal(&header, &self.vault_key, &self.body)?;
+        fsio::atomic_write(dest, &bytes, false, &mut NoFaults)
+    }
+
     /// The result of the rollback check made when the vault was opened.
     pub fn rollback_status(&self) -> RollbackStatus {
         self.rollback

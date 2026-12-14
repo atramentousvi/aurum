@@ -96,6 +96,17 @@ happens after unlock, because the counter is inside the encrypted body.
   in process listings or shell history.
 - Core dumps and crash dumps are disabled for the process where the OS
   allows it.
+- The SSH agent's socket is `0600` inside a folder only the user can open;
+  on Windows its pipe refuses remote clients and grants access to the
+  user alone, and a second process cannot take over the pipe name.
+
+**Limits of the SSH agent.** Any process running as the user can ask the
+agent to sign while it runs, as with any SSH agent; confirm-on-use asks
+first for the keys that have it. The agent does not check the client's
+credentials beyond the socket and pipe permissions until the Phase 4
+helper. While it runs it holds the decrypted keys it serves; it wipes them
+when it locks after its idle time, but a process killed by a signal or
+Ctrl-C leaves them to the system to free without wiping.
 
 ### 5. Disclosure of memory after the fact
 
@@ -132,6 +143,12 @@ being displayed is, necessarily, in the GUI's memory.
 **Limits.** Any program running as the user can read the clipboard while the
 value is there. Clipboard managers on X11 and Wayland may retain it. Screen
 capture exclusion depends on the OS and is not available everywhere.
+From the command line, `--copy` leaves a small `aurum` process holding the
+value, in wiped memory, until it clears the clipboard; if that process is
+killed or the session ends first, nothing clears it. On Linux the value
+passes through `wl-copy`, `xclip` or `xsel`, which keep their own copy
+while it is the clipboard's, and the clipboard's memory on any system is
+freed by the system without being wiped.
 
 ### 7. Supply-chain compromise
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Operating-system layer for Aurum: private file creation, durable
-//! renames, and later memory locking, core-dump control, clipboard access
+//! renames, terminal input, and later memory locking, core-dump control, clipboard access
 //! and screen-capture protection.
 //!
 //! This is the only crate in the workspace that may contain `unsafe` code.
@@ -11,7 +11,11 @@
 
 #![deny(unsafe_code)]
 
+pub mod clipboard;
 pub mod fs;
 pub mod hid;
+#[cfg(windows)]
+pub mod pipe;
+pub mod term;
 #[cfg(windows)]
 pub mod webauthn;
