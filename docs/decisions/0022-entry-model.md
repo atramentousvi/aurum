@@ -1,6 +1,6 @@
 # ADR 0022: Entry model and the vault body
 
-- **Status:** Proposed (the owner is asked to confirm the SSH key point)
+- **Status:** Accepted
 - **Date:** 2026-12-12
 - **Phase:** 1c
 
@@ -46,7 +46,8 @@ and bounded recursion.
   fingerprint among the SSH key's fields and says keys are stored "using
   the `ssh-key` crate". Storing a derived value would let it disagree with
   the key, and adding `ssh-key` now would bring in more unvetted crates
-  before the agent that needs them. The owner is asked to confirm.
+  before the agent that needs them. The owner confirmed this on
+  2026-12-14.
 - The documented test vector (section 13) now includes a full model. The
   independent Python implementation in `docs/format-v1-reference.py`
   reproduces it byte for byte.

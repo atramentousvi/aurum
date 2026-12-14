@@ -46,6 +46,11 @@ and attributed. It suggests the EFF large list.
   freely distributed at will under the Creative Commons Attribution 4.0
   International License (CC-BY), unless otherwise noted." The word list
   page and file note no other license.
+- The FSF's license list (`https://www.gnu.org/licenses/license-list.html`,
+  entry `#ccby`, page dated 2026-04-22), fetched 2026-12-14, on CC BY 4.0:
+  "It is compatible with all versions of the GNU GPL; however, like all CC
+  licenses, it should not be used on software." The word list is data, not
+  software, so that caution does not apply.
 
 ## Consequences
 
@@ -58,10 +63,11 @@ and attributed. It suggests the EFF large list.
 
 - The license badge on EFF's copyright page links to CC BY 3.0 US, while
   the policy text says CC BY 4.0. Aurum follows the text. Both licenses
-  are attribution-only.
-- That CC BY 4.0 is compatible with GPL-3.0-only. The FSF's license list
-  says so, but it could not be fetched from this environment (gnu.org is
-  not an allowed host). To check before release.
+  are attribution-only, and `NOTICE` gives the credit, license name and
+  link, and "unmodified" note that both require, so the difference does not
+  change what Aurum must do.
+
+GPL compatibility of CC BY 4.0 was checked on 2026-12-14 (see Sources).
 
 ## New dependencies
 
