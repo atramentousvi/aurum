@@ -38,6 +38,11 @@ pub fn generate(ctx: &Ctx, m: &ArgMatches) -> Outcome {
     };
     let secret = std::str::from_utf8(g.secret.expose())
         .map_err(|_| Failure::general("generator output is not text"))?;
+    if m.get_flag("copy") {
+        crate::clipboard::copy(ctx, secret.as_bytes(), "generated secret")?;
+        note(&format!("{:.1} bits of entropy.", g.entropy_bits));
+        return Ok(());
+    }
     let mut out = Out::stdout()?;
     if ctx.json {
         let mut j = Json::new(&mut out);

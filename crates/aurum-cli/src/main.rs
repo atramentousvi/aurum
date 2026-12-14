@@ -8,6 +8,7 @@
 
 #![forbid(unsafe_code)]
 
+mod clipboard;
 mod cmd;
 mod csv;
 mod failure;
@@ -254,13 +255,24 @@ fn cli() -> Command {
                     "NAME",
                     "Print one field: title, username, password, url, notes or a custom field",
                 ))
-                .arg(flag("history", "List the earlier versions")),
+                .arg(flag("history", "List the earlier versions"))
+                .arg(
+                    flag(
+                        "copy",
+                        "Copy the password (or --field) to the clipboard instead of printing",
+                    )
+                    .conflicts_with_all(["show", "history", "json"]),
+                ),
         )
         .subcommand(
             Command::new("totp")
                 .about("Show the entry's current one-time code")
                 .arg(Arg::new("entry").value_name("ENTRY").required(true))
-                .arg(flag("show", "Include the code in --json output")),
+                .arg(flag("show", "Include the code in --json output"))
+                .arg(
+                    flag("copy", "Copy the code to the clipboard instead of printing")
+                        .conflicts_with("json"),
+                ),
         )
         .subcommand(
             Command::new("gen")
@@ -281,7 +293,14 @@ fn cli() -> Command {
                 )
                 .arg(text("separator", "CHAR", "Between words (default space)"))
                 .arg(flag("capitalize", "Capitalize each word"))
-                .arg(flag("show", "Include the secret in --json output")),
+                .arg(flag("show", "Include the secret in --json output"))
+                .arg(
+                    flag(
+                        "copy",
+                        "Copy the secret to the clipboard instead of printing",
+                    )
+                    .conflicts_with("json"),
+                ),
         )
         .subcommand(
             Command::new("passwd")
@@ -371,6 +390,12 @@ fn cli() -> Command {
                         .required(true)
                         .value_parser(value_parser!(PathBuf)),
                 ),
+        )
+        .subcommand(
+            Command::new(clipboard::HELPER)
+                .hide(true)
+                .about("Holds a copied value and clears it later (internal)")
+                .arg(text("seconds", "N", "Seconds to wait").value_parser(value_parser!(u64))),
         )
         .subcommand(
             Command::new("health")
@@ -487,6 +512,10 @@ fn context(m: &ArgMatches) -> Outcome<Ctx> {
 }
 
 fn run(m: &ArgMatches) -> Outcome {
+    // The clipboard helper needs no settings or folders.
+    if let Some((clipboard::HELPER, s)) = m.subcommand() {
+        return clipboard::hold(s);
+    }
     let ctx = context(m)?;
     match m.subcommand() {
         Some(("init", s)) => cmd::vault::init(&ctx, s),

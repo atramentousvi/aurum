@@ -448,6 +448,17 @@ pub fn get(ctx: &Ctx, m: &ArgMatches) -> Outcome {
     let show = m.get_flag("show");
     let mut out = Out::stdout()?;
 
+    if m.get_flag("copy") {
+        let (value, what) = match string(m, "field") {
+            Some(name) => (field_value(d, name)?.0, name),
+            None => (d.password.as_str(), "password"),
+        };
+        if value.is_empty() {
+            return Err(Failure::general(format!("the {what} is empty")));
+        }
+        return crate::clipboard::copy(ctx, value.as_bytes(), what);
+    }
+
     if let Some(name) = string(m, "field") {
         let (value, secret) = field_value(d, name)?;
         if secret && !show {
@@ -643,6 +654,11 @@ pub fn totp_cmd(ctx: &Ctx, m: &ArgMatches) -> Outcome {
     let at = now();
     let code = t.code_at(at)?;
     let left = t.remaining_at(at);
+    if m.get_flag("copy") {
+        crate::clipboard::copy(ctx, code.as_str().as_bytes(), "code")?;
+        crate::session::note(&format!("The code is valid for {left} more seconds."));
+        return Ok(());
+    }
     let mut out = Out::stdout()?;
     if ctx.json {
         let mut j = Json::new(&mut out);

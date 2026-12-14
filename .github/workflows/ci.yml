@@ -58,6 +58,12 @@ jobs:
           cargo build -p aurum-cli --locked
           python3 -I ci/hidden-input-check.py target/debug/aurum
 
+      - name: Clipboard copy and clear on X11
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb xclip
+          xvfb-run -a bash ci/clipboard-check.sh target/debug/aurum
+
       - name: Network ban, source scan
         run: |
           bash ci/no-network.sh --self-test
