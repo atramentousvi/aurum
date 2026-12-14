@@ -31,3 +31,5 @@ anything that could not be verified when it was written.
 | [0020](0020-totp.md) | TOTP codes, Base32 secrets and otpauth links | Accepted |
 | [0021](0021-generator-and-wordlist.md) | Password generator and the EFF word list | Accepted |
 | [0022](0022-entry-model.md) | Entry model and the vault body | Accepted |
+| [0023](0023-phase-2-dependencies.md) | Phase 2 dependencies, own code and vet exemptions | Accepted |
+| [0024](0024-offline-breach-check.md) | Offline breach check from the Pwned Passwords list | Accepted |
