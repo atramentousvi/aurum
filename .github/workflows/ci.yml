@@ -164,9 +164,11 @@ jobs:
       - name: Python packages for the reference vectors
         run: python -m pip install --disable-pip-version-check "argon2-cffi==${ARGON2_CFFI_VERSION}" "pynacl==${PYNACL_VERSION}"
 
-      - name: strace (Linux)
+      # strace for the offline checks; Xvfb and xclip for the clipboard
+      # check (CLI-03); the OpenSSH client for the agent checks.
+      - name: Review tools (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get install -y --no-install-recommends strace
+        run: sudo apt-get install -y --no-install-recommends strace xvfb xclip openssh-client
 
       - name: Cache CI tools (Linux)
         if: runner.os == 'Linux'

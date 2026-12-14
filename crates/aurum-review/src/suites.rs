@@ -964,13 +964,21 @@ pub fn frontend(rec: &mut Recorder) {
             detail,
             vec![run.transcript],
         );
+    } else if !cfg!(unix) {
+        rec.record(
+            "CLI-03",
+            clip_title,
+            &["CLI-03"],
+            Status::NotRun,
+            "runs on Linux under Xvfb; the Windows clipboard is checked by hand",
+        );
     } else {
         rec.record(
             "CLI-03",
             clip_title,
             &["CLI-03"],
             Status::Skip,
-            "needs Linux with xvfb-run and xclip; the Windows clipboard is checked by hand",
+            "needs a built aurum, xvfb-run and xclip",
         );
     }
 
@@ -1092,13 +1100,21 @@ pub fn frontend(rec: &mut Recorder) {
             detail,
             vec![ag.transcript],
         );
+    } else if !cfg!(unix) {
+        rec.record(
+            "CLI-06",
+            agent_title,
+            &["CLI-06"],
+            Status::NotRun,
+            "the OpenSSH test uses a Unix socket; the Windows pipe is checked by hand",
+        );
     } else {
         rec.record(
             "CLI-06",
             agent_title,
             &["CLI-06"],
             Status::Skip,
-            "needs Linux with the OpenSSH client; the Windows pipe is checked by hand",
+            "needs the OpenSSH client",
         );
     }
 
