@@ -14,6 +14,8 @@
 pub mod clipboard;
 pub mod fs;
 pub mod hid;
+#[cfg(windows)]
+pub mod pipe;
 pub mod term;
 #[cfg(windows)]
 pub mod webauthn;

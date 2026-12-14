@@ -136,34 +136,50 @@ fn current_user_sid_string() -> io::Result<String> {
     Ok(s)
 }
 
+/// A security descriptor that makes the current user the owner and grants
+/// only that user `rights` (an SDDL access string such as `FA` or `GA`),
+/// with inheritance blocked.
+pub(crate) struct UserOnly {
+    sd: LocalMem,
+}
+
+impl UserOnly {
+    pub(crate) fn new(rights: &str) -> io::Result<Self> {
+        let sid = current_user_sid_string()?;
+        let sddl = format!("O:{sid}D:P(A;;{rights};;;{sid})");
+        let sddl_w = wide_nul(OsStr::new(&sddl))?;
+        let mut sd: PSECURITY_DESCRIPTOR = core::ptr::null_mut();
+        // SAFETY: `sddl_w` is NUL-terminated; `sd` is a valid out-pointer that
+        // receives a LocalAlloc'd descriptor; the size out-pointer may be null.
+        if unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl_w.as_ptr(),
+                SDDL_REVISION_1,
+                &mut sd,
+                core::ptr::null_mut(),
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self { sd: LocalMem(sd) })
+    }
+
+    /// Attributes pointing at the descriptor, valid while `self` lives.
+    pub(crate) fn attributes(&self) -> SECURITY_ATTRIBUTES {
+        SECURITY_ATTRIBUTES {
+            nLength: core::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: self.sd.0,
+            bInheritHandle: 0,
+        }
+    }
+}
+
 pub(super) fn create_private_file(path: &Path) -> io::Result<File> {
-    let sid = current_user_sid_string()?;
     // Owner: the user. DACL: protected (no inheritance), one ACE granting
     // the user full file access.
-    let sddl = format!("O:{sid}D:P(A;;FA;;;{sid})");
-    let sddl_w = wide_nul(OsStr::new(&sddl))?;
-
-    let mut sd: PSECURITY_DESCRIPTOR = core::ptr::null_mut();
-    // SAFETY: `sddl_w` is NUL-terminated; `sd` is a valid out-pointer that
-    // receives a LocalAlloc'd descriptor; the size out-pointer may be null.
-    if unsafe {
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            sddl_w.as_ptr(),
-            SDDL_REVISION_1,
-            &mut sd,
-            core::ptr::null_mut(),
-        )
-    } == 0
-    {
-        return Err(io::Error::last_os_error());
-    }
-    let sd_guard = LocalMem(sd);
-
-    let attrs = SECURITY_ATTRIBUTES {
-        nLength: core::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-        lpSecurityDescriptor: sd,
-        bInheritHandle: 0,
-    };
+    let sd = UserOnly::new("FA")?;
+    let attrs = sd.attributes();
     let path_w = wide_nul(path.as_os_str())?;
     // SAFETY: `path_w` is NUL-terminated, `attrs` points to a valid
     // descriptor that lives until after the call, and the template handle
@@ -181,7 +197,7 @@ pub(super) fn create_private_file(path: &Path) -> io::Result<File> {
             core::ptr::null_mut(),
         )
     };
-    drop(sd_guard);
+    drop(sd);
     if handle == INVALID_HANDLE_VALUE {
         return Err(io::Error::last_os_error());
     }
