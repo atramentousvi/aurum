@@ -52,6 +52,12 @@ jobs:
       - name: Test
         run: cargo test --workspace --all-features --locked --no-fail-fast
 
+      - name: Hidden input on a terminal
+        if: runner.os == 'Linux'
+        run: |
+          cargo build -p aurum-cli --locked
+          python3 -I ci/hidden-input-check.py target/debug/aurum
+
       - name: Network ban, source scan
         run: |
           bash ci/no-network.sh --self-test
