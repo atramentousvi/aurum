@@ -101,7 +101,7 @@ one was written for Aurum from what each does well; no code was taken.
 | Checks tagged with spec IDs and a coverage audit | VUForge | `docs/review-matrix.md`, AUD-COVERAGE |
 | A negative control in every run | VUForge | AUD-NEGATIVE |
 | Transcripts, path sanitizing, secret scan of the output | VUForge | `transcripts/`, AUD-PATHS, AUD-SECRETS |
-| Import-table checks and strace for "offline" | VUForge | OFF-IMPORTS, OFF-SYSCALLS |
+| Import-table checks and strace for "offline" | VUForge | OFF-IMPORTS, OFF-SYSCALLS, OFF-AGENT |
 | Fault injection, recorded in this document | VUForge, Cinnavault | "Fault injection" below |
 | Suites with allowed skips explained; job summary in CI | Cinnavault | SKIP details; `ci/review-summary.sh` |
 | Nothing unexplained may pass silently | Something to Remember | every non-PASS carries a reason; BLOCKED rows |

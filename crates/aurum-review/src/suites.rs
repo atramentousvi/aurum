@@ -484,6 +484,13 @@ const NET_SYMBOLS: &[&str] = &[
     "gethostbyname_r",
     "getnameinfo",
 ];
+/// The socket functions a Unix-socket server needs. Only the SSH agent
+/// program may import these, and OFF-AGENT checks at run time that every
+/// socket it opens is a Unix socket (ADR 0028). The resolver functions and
+/// sendto/recvfrom stay forbidden for it too.
+const UNIX_SOCKET_SYMBOLS: &[&str] = &["socket", "connect", "bind", "listen", "accept", "accept4"];
+/// The program allowed `UNIX_SOCKET_SYMBOLS`.
+const AGENT_BIN: &str = "aurum-ssh-agent";
 /// Windows DLLs that provide networking.
 const NET_DLLS: &[&str] = &[
     "ws2_32.dll",
@@ -516,12 +523,14 @@ pub fn offline(rec: &mut Recorder) {
     );
     let mut bins = vec![
         release.join(format!("aurum{exe}")),
+        release.join(format!("{AGENT_BIN}{exe}")),
         release.join(format!("aurum-gui{exe}")),
     ];
     if let Ok(me) = std::env::current_exe() {
         bins.push(me);
     }
-    if !built.ok() {
+    let built_ok = built.ok();
+    if !built_ok {
         rec.record_with(
             "OFF-IMPORTS",
             "release binaries import no networking functions",
@@ -575,7 +584,9 @@ pub fn offline(rec: &mut Recorder) {
                 for line in run.stdout.lines() {
                     let name = line.split_whitespace().last().unwrap_or_default();
                     let base = name.split('@').next().unwrap_or_default();
-                    if NET_SYMBOLS.contains(&base) {
+                    let agent = b.file_stem().is_some_and(|n| n == AGENT_BIN);
+                    let allowed = agent && UNIX_SOCKET_SYMBOLS.contains(&base);
+                    if NET_SYMBOLS.contains(&base) && !allowed {
                         found.push(format!(
                             "{base} in {}",
                             b.file_name()
@@ -593,7 +604,7 @@ pub fn offline(rec: &mut Recorder) {
         };
         rec.record_with(
             "OFF-IMPORTS",
-            "release binaries import no networking function from libc",
+            "release binaries import no networking function from libc (the SSH agent: Unix-socket functions only)",
             &["SEC-01"],
             status,
             format!("{read} of {} binaries read; found {found:?}", bins.len()),
@@ -606,6 +617,55 @@ pub fn offline(rec: &mut Recorder) {
             &["SEC-01"],
             Status::Skip,
             "nm (binutils) is not installed",
+        );
+    }
+
+    // At run time: the SSH agent opens only Unix sockets.
+    let agent_title = "the SSH agent, used by OpenSSH under strace, opens only Unix sockets";
+    if !cfg!(target_os = "linux") {
+        rec.record(
+            "OFF-AGENT",
+            agent_title,
+            &["SEC-01"],
+            Status::NotRun,
+            "strace is a Linux tool; the Windows agent uses a named pipe and imports no networking DLL",
+        );
+    } else if !(rec.have("strace", "-V") && rec.have("ssh", "-V")) {
+        rec.record(
+            "OFF-AGENT",
+            agent_title,
+            &["SEC-01"],
+            Status::Skip,
+            "needs strace and the OpenSSH client",
+        );
+    } else {
+        let script = rec.repo.join("ci").join("ssh-agent-check.sh");
+        let keys = rec
+            .repo
+            .join("crates")
+            .join("aurum-core")
+            .join("tests")
+            .join("data")
+            .join("ssh");
+        let aurum = release.join(format!("aurum{exe}"));
+        let run = rec.run(
+            "bash",
+            &[
+                &script.to_string_lossy(),
+                &aurum.to_string_lossy(),
+                &keys.to_string_lossy(),
+            ],
+            &rec.repo.clone(),
+            MIN * 2,
+        );
+        let ok = built_ok && run.ok() && run.stdout.contains("all AF_UNIX");
+        rec.record_with(
+            "OFF-AGENT",
+            agent_title,
+            &["SEC-01"],
+            if ok { Status::Pass } else { Status::Fail },
+            if ok { String::new() } else { run.why_failed() },
+            vec![run.transcript],
         );
     }
 

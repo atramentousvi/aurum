@@ -64,6 +64,12 @@ jobs:
           sudo apt-get install -y --no-install-recommends xvfb xclip
           xvfb-run -a bash ci/clipboard-check.sh target/debug/aurum
 
+      - name: SSH agent opens only Unix sockets
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends strace openssh-client
+          bash ci/ssh-agent-check.sh target/debug/aurum crates/aurum-core/tests/data/ssh
+
       - name: Network ban, source scan
         run: |
           bash ci/no-network.sh --self-test

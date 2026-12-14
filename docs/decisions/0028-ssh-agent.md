@@ -54,7 +54,19 @@ chose the `ssh-key` crate for parsing and signing.
    access to the current user only.
 7. **One client at a time.** Connections are served in turn. On Unix a
    client silent for 30 seconds is dropped.
-8. **Tests.** `aurum-core` has known-answer and malformed-input tests for
+8. **A program of its own.** The agent is the `aurum-ssh-agent` program,
+   installed next to `aurum`. `aurum ssh-agent` runs it with the same
+   arguments: on Unix by `exec`, so the process id and signals are the
+   agent's; on Windows as a child sharing the console, passing on its
+   exit code. `aurum` itself then links no socket function, and the
+   offline evidence for it is unchanged. The review's OFF-IMPORTS check
+   allows `aurum-ssh-agent` only `socket`, `connect`, `bind`, `listen`,
+   `accept` and `accept4` (resolver functions, `sendto` and `recvfrom` stay
+   forbidden), and OFF-AGENT (`ci/ssh-agent-check.sh`, also run in CI)
+   runs it under `strace` while OpenSSH lists and signs, failing on any
+   socket or address that is not `AF_UNIX`. Decided by the owner: a
+   separate program rather than an exception for `aurum`.
+9. **Tests.** `aurum-core` has known-answer and malformed-input tests for
    the parser, including 20,000 random messages. The CLI integration test
    (review check CLI-06) stores Ed25519, RSA and passphrase-protected
    ECDSA P-384 keys, runs the agent, and drives OpenSSH's `ssh-add -l` and
@@ -88,6 +100,8 @@ chose the `ssh-key` crate for parsing and signing.
   seconds on Unix; on Windows the pipe has no timeout yet, so a stuck local
   client can stall the agent until it disconnects.
 - The agent's keys are not refreshed: after editing keys, restart it.
+- Packages must ship both programs side by side (Phase 5); without
+  `aurum-ssh-agent`, `aurum ssh-agent` says it cannot start it.
 - Ed25519, ECDSA P-256/P-384 and RSA are served. Other types (P-521,
   security-key `sk-` types and the rest that `ssh-key` parses) are refused
   when stored and skipped with a warning if found in a vault.
