@@ -903,3 +903,188 @@ fn the_shell_ends_at_end_of_input_and_needs_the_password() {
     let run = h.run(&["shell"], &format!("{MASTER}\nls\n")).ok();
     assert!(run.stderr().contains("Locked."));
 }
+
+/// The test keys shared with aurum-core's agent tests.
+#[cfg(unix)]
+fn ssh_data(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../aurum-core/tests/data/ssh")
+        .join(name)
+}
+
+#[cfg(unix)]
+fn openssh_present() -> bool {
+    ["ssh-add", "ssh-keygen"].iter().all(|t| {
+        Command::new(t)
+            .arg("-?")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok()
+    })
+}
+
+/// Runs an OpenSSH tool against the agent on `sock`.
+#[cfg(unix)]
+fn openssh(sock: &Path, tool: &str, args: &[&str], dir: &Path) -> Output {
+    Command::new(tool)
+        .args(args)
+        .current_dir(dir)
+        .env("SSH_AUTH_SOCK", sock)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn the_ssh_agent_signs_for_openssh() {
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+
+    if !openssh_present() {
+        eprintln!("OpenSSH client tools are not installed; skipping");
+        return;
+    }
+    let h = Home::new();
+    h.init();
+    for (title, file, extra, input) in [
+        ("Ed", "k_ed", None, format!("{MASTER}\n")),
+        ("Rsa", "k_rsa", None, format!("{MASTER}\n")),
+        (
+            "P384",
+            "k_p384",
+            Some("--ssh-confirm"),
+            format!("{MASTER}\npass phrase\n"),
+        ),
+    ] {
+        h.run(
+            &["add", "--title", title, "--group", "/", "--no-password"],
+            &format!("{MASTER}\n"),
+        )
+        .ok();
+        let key = ssh_data(file);
+        let mut args = vec!["edit", title, "--ssh-key", key.to_str().unwrap()];
+        args.extend(extra);
+        h.run(&args, &input).ok();
+    }
+    // A key kept out of the agent is not offered.
+    h.run(
+        &["add", "--title", "Hidden", "--group", "/", "--no-password"],
+        &format!("{MASTER}\n"),
+    )
+    .ok();
+    let hidden = ssh_data("k_p256");
+    h.run(
+        &[
+            "edit",
+            "Hidden",
+            "--ssh-key",
+            hidden.to_str().unwrap(),
+            "--ssh-no-agent",
+        ],
+        &format!("{MASTER}\n"),
+    )
+    .ok();
+
+    // The socket's folder must be private.
+    let open = h.dir.path().join("open");
+    std::fs::create_dir(&open).unwrap();
+    std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let sock = open.join("a.sock");
+    let run = h.run(
+        &["ssh-agent", "--socket", sock.to_str().unwrap()],
+        &format!("{MASTER}\n"),
+    );
+    run.fails_with(1);
+
+    let private = h.dir.path().join("private");
+    let sock = private.join("a.sock");
+    let mut agent = h
+        .command(&["ssh-agent", "--socket", sock.to_str().unwrap()])
+        .spawn()
+        .unwrap();
+    let mut stdin = agent.stdin.take().unwrap();
+    stdin.write_all(format!("{MASTER}\n").as_bytes()).unwrap();
+    let mut first = String::new();
+    BufReader::new(agent.stdout.take().unwrap())
+        .read_line(&mut first)
+        .unwrap();
+    assert_eq!(
+        first,
+        format!("SSH_AUTH_SOCK={}; export SSH_AUTH_SOCK;\n", sock.display())
+    );
+    let md = std::fs::symlink_metadata(&sock).unwrap();
+    assert!(md.file_type().is_socket());
+    assert_eq!(md.permissions().mode() & 0o777, 0o600);
+    assert_eq!(
+        std::fs::metadata(&private).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+
+    let work = h.dir.path();
+    let listed = openssh(&sock, "ssh-add", &["-l"], work);
+    let listed = String::from_utf8(listed.stdout).unwrap();
+    assert!(listed.contains("test ed25519 (ED25519)"), "{listed}");
+    assert!(listed.contains("test rsa (RSA)"), "{listed}");
+    assert!(listed.contains("test p384 enc (ECDSA)"), "{listed}");
+    assert!(!listed.contains("p256"), "{listed}");
+    assert_eq!(listed.lines().count(), 3, "{listed}");
+
+    std::fs::write(work.join("msg"), b"signed by the agent\n").unwrap();
+    let sign = |public: &str| {
+        let _ = std::fs::remove_file(work.join("msg.sig"));
+        let p = ssh_data(public);
+        openssh(
+            &sock,
+            "ssh-keygen",
+            &["-Y", "sign", "-f", p.to_str().unwrap(), "-n", "test", "msg"],
+            work,
+        )
+    };
+    let verify = |public: &str| {
+        let text = std::fs::read_to_string(ssh_data(public)).unwrap();
+        let mut parts = text.split_whitespace();
+        let line = format!(
+            "tester {} {}\n",
+            parts.next().unwrap(),
+            parts.next().unwrap()
+        );
+        std::fs::write(work.join("allowed"), line).unwrap();
+        let mut c = Command::new("ssh-keygen")
+            .args([
+                "-Y", "verify", "-f", "allowed", "-I", "tester", "-n", "test", "-s", "msg.sig",
+            ])
+            .current_dir(work)
+            .stdin(std::fs::File::open(work.join("msg")).unwrap())
+            .output()
+            .unwrap();
+        c.stdout.append(&mut c.stderr);
+        String::from_utf8(c.stdout).unwrap()
+    };
+    for public in ["k_ed.pub", "k_rsa.pub"] {
+        let s = sign(public);
+        assert!(s.status.success(), "{s:?}");
+        let v = verify(public);
+        assert!(v.contains("Good \"test\" signature for tester"), "{v}");
+    }
+
+    // The confirmed key asks first: a "no" refuses, a "yes" signs.
+    stdin.write_all(b"n\n").unwrap();
+    let s = sign("k_p384.pub");
+    assert!(!s.status.success());
+    assert!(String::from_utf8_lossy(&s.stderr).contains("agent refused operation"));
+    stdin.write_all(b"y\n").unwrap();
+    let s = sign("k_p384.pub");
+    assert!(s.status.success(), "{s:?}");
+    assert!(verify("k_p384.pub").contains("Good \"test\" signature"));
+
+    // A second agent on the same socket is refused.
+    h.run(
+        &["ssh-agent", "--socket", sock.to_str().unwrap()],
+        &format!("{MASTER}\n"),
+    )
+    .fails_with(1);
+
+    agent.kill().unwrap();
+    agent.wait().unwrap();
+}

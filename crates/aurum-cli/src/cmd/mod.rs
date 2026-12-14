@@ -2,6 +2,7 @@
 
 //! The commands.
 
+pub mod agent;
 pub mod breach;
 pub mod entries;
 pub mod generate;

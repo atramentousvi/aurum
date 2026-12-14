@@ -97,6 +97,28 @@ fn entry_options(c: Command) -> Command {
             "DATE",
             "Expiry date, YYYY-MM-DD, or `never`",
         ))
+        .arg(
+            path(
+                "ssh-key",
+                "FILE",
+                "Store an OpenSSH private key file; asks for its passphrase if it has one",
+            )
+            .conflicts_with("remove-ssh-key"),
+        )
+        .arg(flag("remove-ssh-key", "Remove the stored SSH key"))
+        .arg(
+            flag("ssh-confirm", "Ask before the agent uses the SSH key")
+                .conflicts_with("ssh-no-confirm"),
+        )
+        .arg(flag(
+            "ssh-no-confirm",
+            "Let the agent use the SSH key without asking",
+        ))
+        .arg(flag("ssh-no-agent", "Keep the SSH key out of the agent").conflicts_with("ssh-agent"))
+        .arg(flag(
+            "ssh-agent",
+            "Offer the SSH key through the agent (the default)",
+        ))
 }
 
 pub(crate) fn cli() -> Command {
@@ -398,6 +420,24 @@ pub(crate) fn cli() -> Command {
                 .arg(text("seconds", "N", "Seconds to wait").value_parser(value_parser!(u64))),
         )
         .subcommand(
+            Command::new("ssh-agent")
+                .about("Serve the vault's SSH keys to ssh until idle or stopped")
+                .arg(
+                    text(
+                        "lock-after",
+                        "MINUTES",
+                        "Lock after this many minutes without requests (default 60)",
+                    )
+                    .value_parser(value_parser!(u64).range(1..=1440)),
+                )
+                .arg(path("socket", "PATH", "Unix socket to listen on"))
+                .arg(text(
+                    "pipe",
+                    "NAME",
+                    r"Windows pipe name (default \\.\pipe\aurum-ssh-agent)",
+                )),
+        )
+        .subcommand(
             Command::new("shell").about("Unlock once and run several commands; locks when idle"),
         )
         .subcommand(
@@ -548,6 +588,7 @@ pub(crate) fn dispatch(ctx: &Ctx, m: &ArgMatches) -> Outcome {
         Some(("backup", s)) => cmd::vault::backup(ctx, s),
         Some(("import", s)) => cmd::transfer::import(ctx, s),
         Some(("health", s)) => cmd::health::health(ctx, s),
+        Some(("ssh-agent", s)) => cmd::agent::ssh_agent(ctx, s),
         Some(("breach", s)) => match s.subcommand() {
             Some(("import", b)) => cmd::breach::import(ctx, b),
             Some(("check", b)) => cmd::breach::check(ctx, b),

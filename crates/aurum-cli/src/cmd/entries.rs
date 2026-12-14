@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use aurum_core::SecretBytes;
 use aurum_core::generator::{self, PasswordOptions};
 use aurum_core::model::{
-    Attachment, Entry, EntryData, Field, Id, MAX_ATTACHMENT, Model, Text, now,
+    Attachment, Entry, EntryData, Field, Id, MAX_ATTACHMENT, MAX_SSH_KEY, Model, SshKey, Text, now,
 };
 use aurum_core::totp::{self, Algorithm, Totp};
 use aurum_os::term;
@@ -206,6 +206,49 @@ fn read_totp() -> Outcome<Totp> {
     }
 }
 
+/// Reads an OpenSSH private key file, checks that it parses and that its
+/// passphrase (asked for only if it has one) opens it.
+fn read_ssh_key(path: &PathBuf) -> Outcome<SshKey> {
+    use aurum_core::agent::{LoadError, inspect};
+    let mut f = std::fs::File::open(path)?;
+    let len = f.metadata()?.len();
+    if len > MAX_SSH_KEY as u64 {
+        return Err(Failure::general(
+            "that file is too large to be an SSH private key",
+        ));
+    }
+    let cap = usize::try_from(len).unwrap_or(MAX_SSH_KEY) + 1;
+    let mut data = Zeroizing::new(Vec::with_capacity(cap));
+    f.by_ref()
+        .take(MAX_SSH_KEY as u64 + 1)
+        .read_to_end(&mut data)?;
+    if data.len() > MAX_SSH_KEY {
+        return Err(Failure::general("the file grew while being read"));
+    }
+    let mut passphrase = Zeroizing::new(Vec::new());
+    let (line, comment) = match inspect(&data, b"") {
+        Ok(found) => found,
+        Err(LoadError::Passphrase) => {
+            passphrase = term::secret("Passphrase of the SSH key: ")?;
+            inspect(&data, &passphrase)
+                .map_err(|_| Failure::general("that passphrase does not open the SSH key"))?
+        }
+        Err(LoadError::Parse) => {
+            return Err(Failure::general(
+                "not an OpenSSH private key (ed25519, ECDSA P-256 or P-384, or RSA)",
+            ));
+        }
+    };
+    Ok(SshKey {
+        private_key: SecretBytes::copy_from(&data),
+        public_key: Text::new(&line),
+        comment: Text::new(&comment),
+        passphrase: SecretBytes::copy_from(&passphrase),
+        add_to_agent: true,
+        confirm_on_use: false,
+    })
+}
+
 fn generated_password() -> Outcome<Text> {
     let g = generator::password(&PasswordOptions::default())?;
     let s = std::str::from_utf8(g.secret.expose())
@@ -289,6 +332,31 @@ fn apply(d: &mut EntryData, m: &ArgMatches, editing: bool) -> Outcome {
     }
     if m.get_flag("remove-totp") {
         d.totp = None;
+    }
+    if let Some(p) = m.get_one::<PathBuf>("ssh-key") {
+        d.ssh_key = Some(read_ssh_key(p)?);
+    }
+    if m.get_flag("remove-ssh-key") {
+        d.ssh_key = None;
+    }
+    let flags = ["ssh-confirm", "ssh-no-confirm", "ssh-agent", "ssh-no-agent"];
+    if flags.iter().any(|f| m.get_flag(f)) {
+        let k = d
+            .ssh_key
+            .as_mut()
+            .ok_or_else(|| Failure::usage("this entry has no SSH key; add one with --ssh-key"))?;
+        if m.get_flag("ssh-confirm") {
+            k.confirm_on_use = true;
+        }
+        if m.get_flag("ssh-no-confirm") {
+            k.confirm_on_use = false;
+        }
+        if m.get_flag("ssh-agent") {
+            k.add_to_agent = true;
+        }
+        if m.get_flag("ssh-no-agent") {
+            k.add_to_agent = false;
+        }
     }
     if let Some(e) = string(m, "expires") {
         d.expires = if e == "never" {
@@ -564,15 +632,21 @@ pub fn get(ctx: &Ctx, m: &ArgMatches) -> Outcome {
         row(&mut out, "TOTP:", "set up; see `aurum totp`")?;
     }
     if let Some(k) = &d.ssh_key {
-        row(
-            &mut out,
-            "SSH key:",
-            if k.public_key.is_empty() {
-                "stored"
-            } else {
-                k.public_key.as_str()
-            },
-        )?;
+        let fp = aurum_core::agent::fingerprint(k.public_key.as_str())
+            .unwrap_or_else(|| "stored (public key not known)".to_owned());
+        let mut how = Vec::new();
+        if !k.add_to_agent {
+            how.push("not in the agent");
+        }
+        if k.confirm_on_use {
+            how.push("asks before each use");
+        }
+        let shown = if how.is_empty() {
+            fp
+        } else {
+            format!("{fp} ({})", how.join(", "))
+        };
+        row(&mut out, "SSH key:", &shown)?;
     }
     if let Some(t) = d.expires {
         row(&mut out, "Expires:", &time::date(t))?;
