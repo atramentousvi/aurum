@@ -213,7 +213,9 @@ pub fn hardware(kind: KeyKind) -> Outcome<Box<dyn HardwareFactor>> {
             KeyKind::Fido2 => aurum_hw::MockFactor::fido2(),
             KeyKind::YubiKey => aurum_hw::MockFactor::hmac_sha1(),
         };
-        mock.add_device(seed);
+        let id = mock.add_device(seed);
+        // Each run is a new process; recreate what earlier runs enrolled.
+        mock.remember_credentials(&id, 4);
         return Ok(Box::new(mock));
     }
     #[cfg(target_os = "linux")]

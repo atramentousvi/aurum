@@ -1,0 +1,582 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! End-to-end tests of the `aurum` binary. Each test runs it in a fresh
+//! home directory and feeds secrets on standard input, the same way a
+//! script would.
+
+// Integration tests are test code: the workspace restrictions on unwrap,
+// expect, panic and indexing apply only to shipped code. clippy.toml
+// exempts #[test] functions but not their helpers, hence this allow.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+const BIN: &str = env!("CARGO_BIN_EXE_aurum");
+const MASTER: &str = "correct horse battery";
+
+struct Home {
+    dir: tempfile::TempDir,
+}
+
+impl Home {
+    fn new() -> Self {
+        Self {
+            dir: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    fn vault(&self) -> PathBuf {
+        self.dir.path().join("test.aurum")
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut c = Command::new(BIN);
+        c.args(args)
+            .env("AURUM_HOME", self.dir.path().join("home"))
+            .env("AURUM_VAULT", self.vault())
+            .env_remove("AURUM_MOCK_KEY")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        c
+    }
+
+    /// Runs `aurum` with `input` as standard input.
+    fn run(&self, args: &[&str], input: &str) -> Run {
+        let mut child = self.command(args).spawn().unwrap();
+        // A command that fails early may exit before reading its input.
+        let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+        Run(child.wait_with_output().unwrap())
+    }
+
+    /// Creates a vault without a recovery code at the lowest allowed cost.
+    fn init(&self) {
+        self.run(
+            &[
+                "init",
+                "--kdf-memory-mib",
+                "64",
+                "--kdf-passes",
+                "3",
+                "--no-recovery",
+            ],
+            &format!("{MASTER}\n"),
+        )
+        .ok();
+    }
+
+    fn add(&self, title: &str, group: &str, password: &str) -> Run {
+        self.run(
+            &["add", "--title", title, "--group", group, "--username", "u"],
+            &format!("{MASTER}\n{password}\n"),
+        )
+        .ok()
+    }
+}
+
+struct Run(Output);
+
+impl Run {
+    fn code(&self) -> i32 {
+        self.0.status.code().unwrap()
+    }
+
+    fn stdout(&self) -> String {
+        String::from_utf8(self.0.stdout.clone()).unwrap()
+    }
+
+    fn stderr(&self) -> String {
+        String::from_utf8(self.0.stderr.clone()).unwrap()
+    }
+
+    #[track_caller]
+    fn ok(self) -> Self {
+        assert_eq!(
+            self.code(),
+            0,
+            "stdout: {}\nstderr: {}",
+            self.stdout(),
+            self.stderr()
+        );
+        self
+    }
+
+    #[track_caller]
+    fn fails_with(self, code: i32) -> Self {
+        assert_eq!(
+            self.code(),
+            code,
+            "stdout: {}\nstderr: {}",
+            self.stdout(),
+            self.stderr()
+        );
+        self
+    }
+}
+
+fn flip_last_byte(path: &Path) {
+    let mut bytes = std::fs::read(path).unwrap();
+    let last = bytes.last_mut().unwrap();
+    *last ^= 1;
+    std::fs::write(path, bytes).unwrap();
+}
+
+#[test]
+fn an_entry_round_trips_through_the_vault() {
+    let h = Home::new();
+    h.init();
+    h.add("Mail", "/", "hunter2-mail");
+    h.run(&["add", "--new-group", "/Work"], &format!("{MASTER}\n"))
+        .ok();
+    h.add("Wiki", "/Work", "hunter2-wiki");
+
+    let ls = h.run(&["ls"], &format!("{MASTER}\n")).ok();
+    assert!(ls.stdout().contains("Mail"));
+    assert!(ls.stdout().contains("Work"));
+    assert!(ls.stdout().contains("Wiki"));
+
+    let get = h
+        .run(
+            &["get", "Work/Wiki", "--field", "password", "--show"],
+            &format!("{MASTER}\n"),
+        )
+        .ok();
+    assert_eq!(get.stdout(), "hunter2-wiki\n");
+
+    let found = h.run(&["search", "wik"], &format!("{MASTER}\n")).ok();
+    assert!(found.stdout().contains("Wiki"));
+    assert!(!found.stdout().contains("Mail"));
+}
+
+#[test]
+fn secrets_stay_out_of_output_unless_shown() {
+    let h = Home::new();
+    h.init();
+    h.add("Mail", "/", "hunter2-mail");
+
+    let plain = h.run(&["get", "Mail"], &format!("{MASTER}\n")).ok();
+    assert!(!plain.stdout().contains("hunter2"));
+    assert!(!plain.stderr().contains("hunter2"));
+
+    let json = h
+        .run(&["get", "Mail", "--json"], &format!("{MASTER}\n"))
+        .ok();
+    assert!(!json.stdout().contains("hunter2"));
+    assert!(json.stdout().contains("\"password_set\":true"));
+
+    let shown = h
+        .run(&["get", "Mail", "--json", "--show"], &format!("{MASTER}\n"))
+        .ok();
+    assert!(shown.stdout().contains("hunter2-mail"));
+
+    // A secret field needs --show too.
+    h.run(
+        &["get", "Mail", "--field", "password"],
+        &format!("{MASTER}\n"),
+    )
+    .fails_with(2);
+
+    // Nothing the user typed is echoed back in any prompt or message.
+    for run in [&plain, &json, &shown] {
+        assert!(!run.stderr().contains(MASTER));
+        assert!(!run.stdout().contains(MASTER));
+    }
+}
+
+#[test]
+fn generated_secrets_need_show_in_json() {
+    let h = Home::new();
+    let json = h.run(&["gen", "--json"], "").ok();
+    assert!(json.stdout().contains("entropy_bits"));
+    assert!(!json.stdout().contains("\"secret\""));
+    let shown = h.run(&["gen", "--json", "--show"], "").ok();
+    assert!(shown.stdout().contains("\"secret\""));
+
+    let text = h.run(&["gen", "--length", "30"], "").ok();
+    assert_eq!(text.stdout().trim_end().chars().count(), 30);
+}
+
+#[test]
+fn a_wrong_password_exits_with_code_3_and_a_generic_message() {
+    let h = Home::new();
+    h.init();
+    let run = h.run(&["ls"], "not the password\n").fails_with(3);
+    assert!(run.stderr().contains("could not unlock"));
+    assert!(!run.stderr().contains("password was"));
+}
+
+#[test]
+fn usage_errors_exit_with_code_2() {
+    let h = Home::new();
+    h.run(&["no-such-command"], "").fails_with(2);
+    h.run(&["get"], "").fails_with(2);
+    // No vault named anywhere.
+    let mut c = h.command(&["ls"]);
+    c.env_remove("AURUM_VAULT");
+    let out = c.stdin(Stdio::null()).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn passwords_are_never_taken_as_arguments() {
+    let h = Home::new();
+    h.init();
+    // --password is a flag that asks for a prompt; a value is refused.
+    h.run(
+        &[
+            "add",
+            "--title",
+            "X",
+            "--group",
+            "/",
+            "--password",
+            "hunter2",
+        ],
+        &format!("{MASTER}\nsecret\n"),
+    )
+    .fails_with(2);
+}
+
+#[test]
+fn a_damaged_vault_exits_with_code_4() {
+    let h = Home::new();
+    h.init();
+    h.add("Mail", "/", "hunter2-mail");
+    flip_last_byte(&h.vault());
+    h.run(&["ls"], &format!("{MASTER}\n")).fails_with(4);
+}
+
+#[test]
+fn an_older_copy_is_refused_until_accepted() {
+    let h = Home::new();
+    h.init();
+    let old = h.dir.path().join("old.aurum");
+    std::fs::copy(h.vault(), &old).unwrap();
+    h.add("Mail", "/", "hunter2-mail");
+    // Seeing the newer save records it; then the older copy comes back.
+    h.run(&["ls"], &format!("{MASTER}\n")).ok();
+    std::fs::copy(&old, h.vault()).unwrap();
+
+    let refused = h.run(&["ls"], &format!("{MASTER}\n")).fails_with(4);
+    assert!(refused.stderr().contains("--accept-rollback"));
+
+    let accepted = h
+        .run(&["ls", "--accept-rollback"], &format!("{MASTER}\n"))
+        .ok();
+    assert!(accepted.stderr().contains("warning"));
+    h.run(&["ls"], &format!("{MASTER}\n")).ok();
+}
+
+#[test]
+fn init_never_overwrites_a_file() {
+    let h = Home::new();
+    std::fs::write(h.vault(), b"precious").unwrap();
+    h.run(&["init", "--no-recovery"], &format!("{MASTER}\n"))
+        .fails_with(1);
+    assert_eq!(std::fs::read(h.vault()).unwrap(), b"precious");
+}
+
+#[test]
+fn info_reads_the_header_without_a_password() {
+    let h = Home::new();
+    h.init();
+    let info = h.run(&["info", "--json"], "").ok();
+    assert!(info.stdout().contains("\"format_version\":1"));
+    assert!(info.stdout().contains("\"password\""));
+}
+
+#[test]
+fn entries_move_and_go_to_the_recycle_bin() {
+    let h = Home::new();
+    h.init();
+    h.run(&["add", "--new-group", "/Old"], &format!("{MASTER}\n"))
+        .ok();
+    h.add("Mail", "/", "hunter2-mail");
+    h.run(&["mv", "Mail", "--to", "/Old"], &format!("{MASTER}\n"))
+        .ok();
+    h.run(
+        &["get", "Old/Mail", "--field", "username"],
+        &format!("{MASTER}\n"),
+    )
+    .ok();
+    h.run(&["rm", "Old/Mail"], &format!("{MASTER}\n")).ok();
+    // Gone from a normal listing, still in the bin.
+    let ls = h.run(&["ls"], &format!("{MASTER}\n")).ok();
+    assert!(!ls.stdout().contains("Mail"));
+    let all = h.run(&["ls", "--all"], &format!("{MASTER}\n")).ok();
+    assert!(all.stdout().contains("Mail"));
+    h.run(&["rm", "--empty-bin"], &format!("{MASTER}\n")).ok();
+    let all = h.run(&["ls", "--all"], &format!("{MASTER}\n")).ok();
+    assert!(!all.stdout().contains("Mail"));
+}
+
+#[test]
+fn edit_keeps_history() {
+    let h = Home::new();
+    h.init();
+    h.add("Mail", "/", "first-secret");
+    h.run(
+        &["edit", "Mail", "--password"],
+        &format!("{MASTER}\nsecond-secret\n"),
+    )
+    .ok();
+    let now = h
+        .run(
+            &["get", "Mail", "--field", "password", "--show"],
+            &format!("{MASTER}\n"),
+        )
+        .ok();
+    assert_eq!(now.stdout(), "second-secret\n");
+    let json = h
+        .run(&["get", "Mail", "--json"], &format!("{MASTER}\n"))
+        .ok();
+    assert!(json.stdout().contains("\"history\":1"));
+}
+
+#[test]
+fn totp_codes_come_from_the_stored_secret() {
+    let h = Home::new();
+    h.init();
+    h.add("Bank", "/", "pw");
+    // RFC 6238's SHA-1 test secret, "12345678901234567890", in Base32.
+    h.run(
+        &["edit", "Bank", "--totp"],
+        &format!("{MASTER}\nGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ\n"),
+    )
+    .ok();
+    let code = h.run(&["totp", "Bank"], &format!("{MASTER}\n")).ok();
+    let line = code.stdout();
+    let digits = line.trim_end();
+    assert_eq!(digits.len(), 6, "{line}");
+    assert!(digits.bytes().all(|b| b.is_ascii_digit()));
+    let json = h
+        .run(&["totp", "Bank", "--json"], &format!("{MASTER}\n"))
+        .ok();
+    assert!(!json.stdout().contains(digits));
+}
+
+#[test]
+fn the_master_password_can_be_changed() {
+    let h = Home::new();
+    h.init();
+    h.add("Mail", "/", "hunter2-mail");
+    h.run(&["passwd"], &format!("{MASTER}\nnew master\n")).ok();
+    h.run(&["ls"], &format!("{MASTER}\n")).fails_with(3);
+    h.run(&["ls"], "new master\n").ok();
+}
+
+#[test]
+fn rekey_replaces_the_vault_key() {
+    let h = Home::new();
+    h.init();
+    h.add("Mail", "/", "hunter2-mail");
+    h.run(&["rekey", "--no-recovery"], &format!("{MASTER}\nrekeyed\n"))
+        .ok();
+    h.run(&["ls"], &format!("{MASTER}\n")).fails_with(3);
+    let get = h
+        .run(
+            &["get", "Mail", "--field", "password", "--show"],
+            "rekeyed\n",
+        )
+        .ok();
+    assert_eq!(get.stdout(), "hunter2-mail\n");
+    // The backup copy is under the new key too.
+    let bak = h.dir.path().join("test.aurum.bak");
+    assert!(bak.exists());
+    {
+        let mut c = h.command(&["ls", "--vault", bak.to_str().unwrap()]);
+        c.env("AURUM_HOME", h.dir.path().join("other-home"));
+        let mut child = c.spawn().unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(format!("{MASTER}\n").as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(3));
+    }
+}
+
+#[test]
+fn a_key_file_becomes_part_of_the_password_slot() {
+    let h = Home::new();
+    h.init();
+    let key = h.dir.path().join("key.bin");
+    std::fs::write(&key, [7u8; 64]).unwrap();
+    let key = key.to_str().unwrap();
+    h.run(
+        &["passwd", "--new-key-file", key],
+        &format!("{MASTER}\n{MASTER}\n"),
+    )
+    .ok();
+    h.run(&["ls"], &format!("{MASTER}\n")).fails_with(3);
+    h.run(&["ls", "--key-file", key], &format!("{MASTER}\n"))
+        .ok();
+}
+
+#[test]
+fn backup_writes_a_copy_that_opens() {
+    let h = Home::new();
+    h.init();
+    h.add("Mail", "/", "hunter2-mail");
+    let dest = h.dir.path().join("copy.aurum");
+    let dest = dest.to_str().unwrap();
+    h.run(&["backup", dest], &format!("{MASTER}\n")).ok();
+    h.run(&["backup", dest], &format!("{MASTER}\n"))
+        .fails_with(1);
+    let get = h
+        .run(
+            &["get", "Mail", "--field", "username", "--vault", dest],
+            &format!("{MASTER}\n"),
+        )
+        .ok();
+    assert_eq!(get.stdout(), "u\n");
+}
+
+#[test]
+fn a_recovery_code_opens_the_vault() {
+    let h = Home::new();
+    let mut child = h
+        .command(&["init", "--kdf-memory-mib", "64", "--kdf-passes", "3"])
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(format!("{MASTER}\n").as_bytes()).unwrap();
+    stdin.flush().unwrap();
+    // The code is printed indented on standard error, then confirmed.
+    let mut err = BufReader::new(child.stderr.take().unwrap());
+    let code = loop {
+        let mut line = String::new();
+        assert!(err.read_line(&mut line).unwrap() > 0, "no recovery code");
+        if let Some(c) = line.strip_prefix("    ") {
+            break c.trim().to_owned();
+        }
+    };
+    stdin.write_all(format!("{code}\n").as_bytes()).unwrap();
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+
+    h.run(&["ls", "--recovery"], &format!("{code}\n")).ok();
+    h.run(&["ls", "--recovery"], "AAAA-BBBB\n").fails_with(3);
+}
+
+#[test]
+fn key_slots_are_listed_and_removed() {
+    let h = Home::new();
+    h.init();
+    h.run(
+        &["key", "add", "password"],
+        &format!("{MASTER}\nsecond password\n"),
+    )
+    .ok();
+    let list = h.run(&["key", "list"], "").ok();
+    assert_eq!(
+        list.stdout().matches("password").count(),
+        2,
+        "{}",
+        list.stdout()
+    );
+    h.run(&["ls"], "second password\n").ok();
+    h.run(&["key", "remove", "1"], &format!("{MASTER}\n")).ok();
+    h.run(&["ls"], "second password\n").fails_with(3);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_vault_and_state_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = Home::new();
+    h.init();
+    h.run(&["ls"], &format!("{MASTER}\n")).ok();
+    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&h.vault()), 0o600);
+    let home = h.dir.path().join("home");
+    assert_eq!(mode(&home), 0o700);
+    assert_eq!(mode(&home.join("seen")), 0o600);
+}
+
+#[cfg(feature = "mock-hardware")]
+#[test]
+fn a_security_key_slot_unlocks_the_vault() {
+    let h = Home::new();
+    h.init();
+    let mut add = h.command(&["key", "add", "fido2", "--key-only"]);
+    add.env("AURUM_MOCK_KEY", "9");
+    let mut child = add.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(format!("{MASTER}\n1234\n1234\n").as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // The mock device's PIN is 1234; an empty password picks the
+    // key-only slot.
+    let unlock = |seed: &str| {
+        let mut ls = h.command(&["ls", "--fido2"]);
+        ls.env("AURUM_MOCK_KEY", seed);
+        let mut child = ls.spawn().unwrap();
+        let _ = child.stdin.take().unwrap().write_all(b"\n1234\n");
+        child.wait_with_output().unwrap()
+    };
+    let ok = unlock("9");
+    assert_eq!(
+        ok.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    // A different key does not hold the credential at all.
+    let other = unlock("10");
+    assert_eq!(other.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&other.stderr).contains("no matching security key"));
+}
+
+#[cfg(feature = "mock-hardware")]
+#[test]
+fn init_can_enroll_a_yubikey_with_the_master_password() {
+    let h = Home::new();
+    let with_key = |args: &[&str], input: &str, seed: &str| {
+        let mut c = h.command(args);
+        c.env("AURUM_MOCK_KEY", seed);
+        let mut child = c.spawn().unwrap();
+        let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+        Run(child.wait_with_output().unwrap())
+    };
+    let made = with_key(
+        &[
+            "init",
+            "--yubikey",
+            "--kdf-memory-mib",
+            "64",
+            "--kdf-passes",
+            "3",
+            "--no-recovery",
+        ],
+        &format!("{MASTER}\n"),
+        "5",
+    )
+    .ok();
+    assert!(made.stdout().contains("YubiKey"));
+    let info = h.run(&["key", "list"], "").ok();
+    assert!(info.stdout().contains("YubiKey"), "{}", info.stdout());
+    // The key with the password, or the password alone.
+    with_key(&["ls", "--yubikey"], &format!("{MASTER}\n"), "5").ok();
+    h.run(&["ls"], &format!("{MASTER}\n")).ok();
+    // A different key's response does not open the YubiKey slot.
+    with_key(&["ls", "--yubikey"], &format!("{MASTER}\n"), "6").fails_with(3);
+}

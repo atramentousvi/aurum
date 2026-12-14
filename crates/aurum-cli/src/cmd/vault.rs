@@ -66,6 +66,37 @@ pub fn init(ctx: &Ctx, m: &ArgMatches) -> Outcome {
         recovery,
     };
     let (mut vault, code) = Vault::create(&path, &opts)?;
+    // With --fido2 or --yubikey, the key joins the master password in a
+    // second slot; the password slot alone still opens the vault.
+    let enrolled = match ctx.hardware {
+        None => None,
+        Some(kind) => {
+            let factor = hardware(kind)?;
+            let device = pick_device(factor.as_ref(), None)?;
+            let key_file = ctx.key_file.as_deref();
+            Some(match kind {
+                KeyKind::Fido2 => {
+                    let combine = match key_file {
+                        Some(kf) => Fido2Combine::PasswordAndKeyFile(&password, kf),
+                        None => Fido2Combine::Password(&password),
+                    };
+                    vault.add_fido2_slot(factor.as_ref(), &Prompts, &device, combine)?;
+                    "a FIDO2 slot"
+                }
+                KeyKind::YubiKey => {
+                    vault.add_yubikey_slot(
+                        factor.as_ref(),
+                        &Prompts,
+                        &device,
+                        OtpSlot::Two,
+                        &password,
+                        key_file,
+                    )?;
+                    "a YubiKey slot"
+                }
+            })
+        }
+    };
     if let Some(code) = &code {
         confirm_recovery(&mut vault, code)?;
     }
@@ -83,6 +114,8 @@ pub fn init(ctx: &Ctx, m: &ArgMatches) -> Outcome {
             .num(u64::from(cost.lanes))?
             .key("recovery")?
             .bool(recovery)?
+            .key("security_key")?
+            .bool(enrolled.is_some())?
             .end_obj()?;
         j.finish()?;
     } else {
@@ -98,6 +131,11 @@ pub fn init(ctx: &Ctx, m: &ArgMatches) -> Outcome {
                 ""
             }
         ))?;
+        if let Some(what) = enrolled {
+            out.line(&format!(
+                "Added {what}: the master password with the security key."
+            ))?;
+        }
     }
     Ok(())
 }
@@ -337,11 +375,11 @@ fn key_list(ctx: &Ctx) -> Outcome {
 }
 
 /// The device to enroll: `--device`, or the only one plugged in.
-fn pick_device(factor: &dyn HardwareFactor, m: &ArgMatches) -> Outcome<DeviceId> {
+fn pick_device(factor: &dyn HardwareFactor, chosen: Option<usize>) -> Outcome<DeviceId> {
     let devices = factor.enumerate().map_err(aurum_core::Error::Hardware)?;
-    if let Some(i) = m.get_one::<usize>("device") {
+    if let Some(i) = chosen {
         return devices
-            .get(*i)
+            .get(i)
             .map(|d| d.id.clone())
             .ok_or_else(|| Failure::general("no security key with that number"));
     }
@@ -384,7 +422,7 @@ fn key_add(ctx: &Ctx, m: &ArgMatches) -> Outcome {
         }
         "fido2" => {
             let factor = hardware(KeyKind::Fido2)?;
-            let device = pick_device(factor.as_ref(), m)?;
+            let device = pick_device(factor.as_ref(), m.get_one::<usize>("device").copied())?;
             let i = if m.get_flag("key-only") {
                 vault.add_fido2_slot(
                     factor.as_ref(),
@@ -407,7 +445,7 @@ fn key_add(ctx: &Ctx, m: &ArgMatches) -> Outcome {
         }
         "yubikey" => {
             let factor = hardware(KeyKind::YubiKey)?;
-            let device = pick_device(factor.as_ref(), m)?;
+            let device = pick_device(factor.as_ref(), m.get_one::<usize>("device").copied())?;
             let otp = match m.get_one::<u8>("otp-slot").copied().unwrap_or(2) {
                 1 => OtpSlot::One,
                 _ => OtpSlot::Two,
