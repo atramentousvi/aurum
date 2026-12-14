@@ -132,6 +132,12 @@ being displayed is, necessarily, in the GUI's memory.
 **Limits.** Any program running as the user can read the clipboard while the
 value is there. Clipboard managers on X11 and Wayland may retain it. Screen
 capture exclusion depends on the OS and is not available everywhere.
+From the command line, `--copy` leaves a small `aurum` process holding the
+value, in wiped memory, until it clears the clipboard; if that process is
+killed or the session ends first, nothing clears it. On Linux the value
+passes through `wl-copy`, `xclip` or `xsel`, which keep their own copy
+while it is the clipboard's, and the clipboard's memory on any system is
+freed by the system without being wiped.
 
 ### 7. Supply-chain compromise
 

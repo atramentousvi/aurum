@@ -35,3 +35,4 @@ anything that could not be verified when it was written.
 | [0024](0024-offline-breach-check.md) | Offline breach check from the Pwned Passwords list | Accepted |
 | [0025](0025-cli-design.md) | Command-line app design | Accepted |
 | [0026](0026-password-health.md) | Password health with an estimator written here | Accepted |
+| [0027](0027-clipboard.md) | Clipboard copy and clear | Accepted |
