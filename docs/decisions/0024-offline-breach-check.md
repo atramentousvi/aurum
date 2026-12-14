@@ -36,6 +36,18 @@ date are written to an index file `0600` in the app-data directory. With
 `--full`, every hash is kept instead, as a sorted table of 20-byte hashes
 searched by binary search.
 
+**Index file.** A 62-byte header, all integers little-endian: the magic
+`AURUMBRX`, a version byte (1), a kind byte (1 filter, 2 full), then six
+64-bit fields (hashes, threshold, false-positive rate in parts per
+million, import time, filter bits, reserved flags that must be 0) and a
+32-bit count of hash functions. The filter's bytes or the sorted 20-byte
+hashes follow. Reading checks every size against the file's length and
+caps a filter at 2 GiB before allocating. The index is written to a
+temporary file beside it and renamed into place, so a failed import
+keeps the old one. `--full` streams the list straight to disk and
+requires it to be in strictly increasing hash order, which it refuses
+otherwise.
+
 **Check.** `breach check` hashes each entry's password with SHA-1 in
 memory, looks it up in the index and reports matches with the import date.
 No per-entry hash is stored anywhere; the SHA-1 is wiped after the lookup.
@@ -69,6 +81,10 @@ A Bloom filter hit is reported as "probably breached".
 
 ## Not verified
 
+- That the downloader's output is sorted by hash within each range, which
+  `--full` relies on. The range API is ordered by suffix in every response
+  seen, but no document promises it; an unsorted list is refused, never
+  misread.
 - The HIBP CLI's `hibp password download` output format. Only the
   standalone downloader's formats are accepted until it is checked.
 

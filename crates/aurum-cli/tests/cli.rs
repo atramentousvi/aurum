@@ -682,3 +682,131 @@ fn export_needs_the_plaintext_flag_and_round_trips() {
         .ok();
     assert_eq!(pw.stdout(), "wiki \"secret\", 1\n");
 }
+
+fn sha1_hex(password: &str) -> String {
+    aurum_core::breach::password_hash(password.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect()
+}
+
+fn breach_vault(h: &Home) {
+    h.init();
+    h.add("Mail", "/", "hunter2-mail");
+    h.add("Shop", "/", "password1");
+    h.add("Bank", "/", "a long unique passphrase");
+}
+
+#[test]
+fn breach_filter_keeps_the_most_common_hashes() {
+    let h = Home::new();
+    breach_vault(&h);
+    let list = h.dir.path().join("pwned.txt");
+    let mut text = String::new();
+    // Not sorted by count, with CRLF, padding and lower case mixed in.
+    text.push_str(&format!("{}:5\r\n", sha1_hex("password1")));
+    text.push_str(&format!("{}:0\r\n", sha1_hex("padding")));
+    text.push_str(&format!(
+        "{}:900\r\n",
+        sha1_hex("hunter2-mail").to_lowercase()
+    ));
+    text.push_str(&format!("{}:2\r\n", sha1_hex("something else")));
+    std::fs::write(&list, text).unwrap();
+    let l = list.to_str().unwrap();
+
+    let made = h.run(&["breach", "import", l, "--top", "1"], "").ok();
+    assert!(
+        made.stdout()
+            .contains("Indexed 1 hashes (seen at least 900 times)")
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let idx = h.dir.path().join("home").join("breach.idx");
+        let mode = std::fs::metadata(idx).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+    let check = h.run(&["breach", "check"], &format!("{MASTER}\n")).ok();
+    assert!(
+        check
+            .stdout()
+            .contains("probably in the breach list: /Mail")
+    );
+    assert!(!check.stdout().contains("Shop"));
+    assert!(check.stdout().contains("1 of 3 passwords found"));
+
+    // Keeping both.
+    h.run(&["breach", "import", l], "").ok();
+    let json = h
+        .run(&["breach", "check", "--json"], &format!("{MASTER}\n"))
+        .ok();
+    assert!(json.stdout().contains("\"title\":\"Mail\""));
+    assert!(json.stdout().contains("\"title\":\"Shop\""));
+    assert!(!json.stdout().contains("Bank"));
+    assert!(!json.stdout().contains("hunter2"));
+}
+
+#[test]
+fn breach_full_index_from_range_files() {
+    let h = Home::new();
+    breach_vault(&h);
+    let dir = h.dir.path().join("ranges");
+    std::fs::create_dir(&dir).unwrap();
+    let mut hashes = [
+        sha1_hex("hunter2-mail"),
+        sha1_hex("password1"),
+        sha1_hex("x"),
+    ];
+    hashes.sort();
+    for hash in &hashes {
+        let file = dir.join(format!("{}.txt", &hash[..5]));
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(file)
+            .unwrap();
+        writeln!(f, "{}:3", &hash[5..]).unwrap();
+    }
+    let d = dir.to_str().unwrap();
+    let made = h.run(&["breach", "import", d, "--full"], "").ok();
+    assert!(
+        made.stdout().contains("Indexed 3 hashes"),
+        "{}",
+        made.stdout()
+    );
+    assert!(made.stderr().contains("range files are there"));
+    let check = h.run(&["breach", "check"], &format!("{MASTER}\n")).ok();
+    assert!(check.stdout().contains("in the breach list: /Mail"));
+    assert!(check.stdout().contains("in the breach list: /Shop"));
+    assert!(!check.stdout().contains("probably"));
+    assert!(check.stdout().contains("2 of 3 passwords found"));
+}
+
+#[test]
+fn breach_import_refuses_bad_input() {
+    let h = Home::new();
+    let list = h.dir.path().join("bad.txt");
+    let l = list.to_str().unwrap();
+    std::fs::write(&list, format!("{}:1\nnot a hash\n", sha1_hex("a"))).unwrap();
+    let run = h.run(&["breach", "import", l], "").fails_with(1);
+    assert!(run.stderr().contains("line 2"), "{}", run.stderr());
+
+    let mut two = [sha1_hex("a"), sha1_hex("b")];
+    two.sort();
+    two.reverse();
+    std::fs::write(&list, format!("{}:1\n{}:1\n", two[0], two[1])).unwrap();
+    let run = h.run(&["breach", "import", l, "--full"], "").fails_with(1);
+    assert!(run.stderr().contains("not sorted"));
+    // The failed import left no index behind.
+    assert!(!h.dir.path().join("home").join("breach.idx").exists());
+
+    std::fs::write(&list, "8846F7EAEE8FB117AD06BDD830B7586C:3\n").unwrap();
+    let run = h.run(&["breach", "import", l], "").fails_with(1);
+    assert!(run.stderr().contains("NTLM"));
+
+    h.init();
+    let run = h
+        .run(&["breach", "check"], &format!("{MASTER}\n"))
+        .fails_with(1);
+    assert!(run.stderr().contains("breach import"));
+}

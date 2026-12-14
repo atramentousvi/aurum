@@ -373,6 +373,50 @@ fn cli() -> Command {
                 ),
         )
         .subcommand(
+            Command::new("breach")
+                .about("Check passwords against a downloaded breach list, offline")
+                .subcommand_required(true)
+                .subcommand(
+                    Command::new("import")
+                        .about("Build the breach index from the Pwned Passwords SHA-1 list")
+                        .arg(
+                            Arg::new("source")
+                                .value_name("PATH")
+                                .required(true)
+                                .help("The downloader's single file, or its folder of range files")
+                                .value_parser(value_parser!(PathBuf)),
+                        )
+                        .arg(
+                            text(
+                                "top",
+                                "N",
+                                "Keep the N most common hashes (default 10000000)",
+                            )
+                            .value_parser(value_parser!(u64))
+                            .conflicts_with("full"),
+                        )
+                        .arg(
+                            text(
+                                "fp-rate",
+                                "RATE",
+                                "False-positive rate of the filter (default 0.001)",
+                            )
+                            .value_parser(value_parser!(f64))
+                            .conflicts_with("full"),
+                        )
+                        .arg(flag(
+                            "full",
+                            "Keep every hash, 20 bytes each, for certain answers",
+                        ))
+                        .arg(path("index", "FILE", "Where to write the index")),
+                )
+                .subcommand(
+                    Command::new("check")
+                        .about("Look up every password in the breach index")
+                        .arg(path("index", "FILE", "The index to use")),
+                ),
+        )
+        .subcommand(
             Command::new("import")
                 .about("Add entries from a CSV file with a header row")
                 .arg(
@@ -450,6 +494,11 @@ fn run(m: &ArgMatches) -> Outcome {
         Some(("key", s)) => cmd::vault::key(&ctx, s),
         Some(("backup", s)) => cmd::vault::backup(&ctx, s),
         Some(("import", s)) => cmd::transfer::import(&ctx, s),
+        Some(("breach", s)) => match s.subcommand() {
+            Some(("import", b)) => cmd::breach::import(&ctx, b),
+            Some(("check", b)) => cmd::breach::check(&ctx, b),
+            _ => Err(Failure::usage("see `aurum breach --help`")),
+        },
         Some(("export", s)) => cmd::transfer::export(&ctx, s),
         Some(("upgrade", s)) => cmd::vault::upgrade(&ctx, s),
         _ => Err(Failure::usage("unknown command; see `aurum --help`")),
