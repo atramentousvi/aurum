@@ -65,6 +65,10 @@ Filled in by the commit that adds each crate.
 
 | Crate | Version | License | Pulled in by |
 | --- | --- | --- | --- |
+| clap | 4.6.10 | MIT OR Apache-2.0 | aurum-cli |
+| clap_builder | 4.6.10 | MIT OR Apache-2.0 | clap |
+| clap_lex | 1.1.2 | MIT OR Apache-2.0 | clap_builder |
+| anstyle | 1.0.15 | MIT OR Apache-2.0 | clap_builder |
 
 ## Sources
 

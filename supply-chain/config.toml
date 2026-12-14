@@ -30,6 +30,11 @@ criteria = "safe-to-deploy"
 version = "0.9.4"
 criteria = "safe-to-deploy"
 
+[[exemptions.anstyle]]
+version = "1.0.15"
+criteria = "safe-to-deploy"
+notes = "Owner-approved exemption, 2026-12-14; ADR 0023. Clear by the Phase 4 gate."
+
 [[exemptions.argon2]]
 version = "0.6.0"
 criteria = "safe-to-deploy"
@@ -69,6 +74,21 @@ criteria = "safe-to-deploy"
 [[exemptions.cipher]]
 version = "0.5.2"
 criteria = "safe-to-deploy"
+
+[[exemptions.clap]]
+version = "4.6.10"
+criteria = "safe-to-deploy"
+notes = "Owner-approved exemption, 2026-12-14; ADR 0023. Clear by the Phase 4 gate."
+
+[[exemptions.clap_builder]]
+version = "4.6.10"
+criteria = "safe-to-deploy"
+notes = "Owner-approved exemption, 2026-12-14; ADR 0023. Clear by the Phase 4 gate."
+
+[[exemptions.clap_lex]]
+version = "1.1.2"
+criteria = "safe-to-deploy"
+notes = "Owner-approved exemption, 2026-12-14; ADR 0023. Clear by the Phase 4 gate."
 
 [[exemptions.cmov]]
 version = "0.5.4"
