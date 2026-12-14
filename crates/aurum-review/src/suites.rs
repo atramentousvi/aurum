@@ -770,7 +770,8 @@ pub fn frontend(rec: &mut Recorder) {
         .join("target")
         .join("debug")
         .join(format!("aurum{}", std::env::consts::EXE_SUFFIX));
-    if !built.ok() {
+    let built_ok = built.ok();
+    if !built_ok {
         rec.record_with(
             "CLI-01",
             "aurum-cli: every command in the brief's CLI table",
@@ -876,6 +877,43 @@ pub fn frontend(rec: &mut Recorder) {
         }
     }
 
+    // CLI-03: the clipboard, on an X server of its own.
+    let clip_title = "clipboard copy clears after the set time, only if unchanged";
+    if built_ok && cfg!(unix) && rec.have("xvfb-run", "--help") && rec.have("xclip", "-version") {
+        let script = repo
+            .join("ci")
+            .join("clipboard-check.sh")
+            .display()
+            .to_string();
+        let run = rec.run(
+            "xvfb-run",
+            &["-a", "bash", &script, &bin.display().to_string()],
+            &repo,
+            MIN * 2,
+        );
+        let detail = if run.ok() {
+            String::new()
+        } else {
+            run.why_failed()
+        };
+        rec.record_with(
+            "CLI-03",
+            clip_title,
+            &["CLI-03"],
+            if run.ok() { Status::Pass } else { Status::Fail },
+            detail,
+            vec![run.transcript],
+        );
+    } else {
+        rec.record(
+            "CLI-03",
+            clip_title,
+            &["CLI-03"],
+            Status::Skip,
+            "needs Linux with xvfb-run and xclip; the Windows clipboard is checked by hand",
+        );
+    }
+
     let hw = rec.run(
         "cargo",
         &[
@@ -915,6 +953,45 @@ pub fn frontend(rec: &mut Recorder) {
         vec![hw.transcript],
     );
 
+    // CLI-05: the health report and the breach index, end to end.
+    let hb = rec.run(
+        "cargo",
+        &[
+            "test",
+            "--locked",
+            "-p",
+            "aurum-cli",
+            "--all-features",
+            "--test",
+            "cli",
+            "--",
+            "health",
+            "breach",
+        ],
+        &repo,
+        MIN * 30,
+    );
+    let ran = hb.stdout.contains("4 passed");
+    let detail = if hb.ok() && ran {
+        String::new()
+    } else if hb.ok() {
+        format!("expected 4 health and breach tests: {}", hb.tail(2))
+    } else {
+        hb.why_failed()
+    };
+    rec.record_with(
+        "CLI-05",
+        "aurum-cli: health report, offline breach import and check",
+        &["CLI-05"],
+        if detail.is_empty() {
+            Status::Pass
+        } else {
+            Status::Fail
+        },
+        detail,
+        vec![hb.transcript],
+    );
+
     // The mock exists only for tests; a release build must not contain it.
     let release = rec.run(
         "cargo",
@@ -947,18 +1024,6 @@ pub fn frontend(rec: &mut Recorder) {
 /// as BLOCKED until a check replaces it, so the review never claims more
 /// than it covers.
 pub const PLANNED: &[(&str, &str, &str, &str)] = &[
-    (
-        "CLI-03",
-        "frontend",
-        "clipboard copy clears after 20 s, only if unchanged",
-        "Phase 2",
-    ),
-    (
-        "CLI-05",
-        "frontend",
-        "aurum-cli: health report and offline breach import",
-        "Phase 2",
-    ),
     (
         "CLI-06",
         "frontend",
