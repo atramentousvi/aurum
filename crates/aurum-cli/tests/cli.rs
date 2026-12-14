@@ -1098,3 +1098,18 @@ fn the_ssh_agent_signs_for_openssh() {
     agent.kill().unwrap();
     agent.wait().unwrap();
 }
+
+#[test]
+fn the_agent_program_runs_only_the_agent() {
+    let h = Home::new();
+    h.init();
+    let out = Command::new(env!("CARGO_BIN_EXE_aurum-ssh-agent"))
+        .arg("ls")
+        .env("AURUM_HOME", h.dir.path().join("home"))
+        .env("AURUM_VAULT", h.vault())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("runs only the SSH agent"));
+}

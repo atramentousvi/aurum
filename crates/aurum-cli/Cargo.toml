@@ -10,9 +10,18 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[lib]
+name = "aurum_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "aurum"
 path = "src/main.rs"
+
+# The SSH agent; the only program that links socket functions (ADR 0028).
+[[bin]]
+name = "aurum-ssh-agent"
+path = "src/bin/aurum-ssh-agent.rs"
 
 [lints]
 workspace = true

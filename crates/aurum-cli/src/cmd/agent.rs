@@ -119,6 +119,45 @@ fn describe(keys: &Keys, minutes: u64) {
     ));
 }
 
+/// `aurum ssh-agent`: runs `aurum-ssh-agent` from the same folder with the
+/// same arguments. On Unix this process becomes the agent (`exec`), so its
+/// process id and signals are the agent's; on Windows the agent runs as a
+/// child sharing the console, and its exit code is passed on.
+pub fn delegate() -> std::process::ExitCode {
+    use std::process::ExitCode;
+    let general = ExitCode::from(crate::failure::GENERAL);
+    let name = format!("aurum-ssh-agent{}", std::env::consts::EXE_SUFFIX);
+    let program = match std::env::current_exe() {
+        Ok(me) => me.with_file_name(name),
+        Err(e) => {
+            eprintln!("aurum: cannot find the aurum program's folder: {e}");
+            return general;
+        }
+    };
+    let mut command = std::process::Command::new(&program);
+    command.args(std::env::args_os().skip(1));
+    #[cfg(unix)]
+    let result: std::io::Result<ExitCode> = {
+        use std::os::unix::process::CommandExt;
+        // exec returns only if it failed.
+        Err(command.exec())
+    };
+    #[cfg(not(unix))]
+    let result = command.status().map(|status| {
+        status
+            .code()
+            .and_then(|c| u8::try_from(c).ok())
+            .map_or(ExitCode::from(crate::failure::GENERAL), ExitCode::from)
+    });
+    result.unwrap_or_else(|e| {
+        eprintln!(
+            "aurum: cannot start {} (it is installed next to aurum): {e}",
+            program.display()
+        );
+        general
+    })
+}
+
 #[cfg(unix)]
 pub fn ssh_agent(ctx: &Ctx, m: &ArgMatches) -> Outcome {
     use std::os::unix::fs::{FileTypeExt, PermissionsExt};
