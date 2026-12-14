@@ -11,6 +11,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod clipboard;
 pub mod fs;
 pub mod hid;
 pub mod term;
