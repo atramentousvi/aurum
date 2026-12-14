@@ -162,6 +162,11 @@ criteria = "safe-to-run"
 version = "0.8.1"
 criteria = "safe-to-deploy"
 
+[[exemptions.sha1]]
+version = "0.11.0"
+criteria = "safe-to-deploy"
+notes = "Owner-approved exemption, 2026-12-14; ADR 0020. Clear by the Phase 4 gate."
+
 [[exemptions.sha2]]
 version = "0.11.3"
 criteria = "safe-to-deploy"
