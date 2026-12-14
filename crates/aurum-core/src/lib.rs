@@ -12,10 +12,13 @@ pub mod crypto;
 pub mod error;
 pub mod format;
 mod fsio;
+pub mod generator;
+pub mod model;
 pub mod recovery;
 pub mod secret;
 pub mod state;
 mod test_vector;
+pub mod totp;
 pub mod vault;
 
 pub use error::{Error, Result};

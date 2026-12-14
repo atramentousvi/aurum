@@ -22,6 +22,7 @@ use crate::format::{
     KDF_START, KdfParams, PasswordParts, Slot, SlotKind, YUBIKEY_KEK_INFO,
 };
 use crate::fsio::{self, FaultHook, NoFaults, WriteLock};
+use crate::model::{self, Model};
 use crate::recovery::{self, RecoveryCode};
 use crate::secret::SecretBytes;
 use crate::state::{RollbackStatus, Seen, StateFile};
@@ -204,7 +205,7 @@ impl Vault {
         let body = Body {
             save_counter: 0,
             save_id: crypto::random_array::<16>()?,
-            data: SecretBytes::new(Vec::new()),
+            model: Model::new(model::now())?,
         };
         let vault = Self {
             path: path.to_path_buf(),
@@ -309,14 +310,15 @@ impl Vault {
         self.body.save_counter
     }
 
-    /// The vault's contents. Placeholder until Phase 1c.
-    pub fn data(&self) -> &SecretBytes {
-        &self.body.data
+    /// The vault's groups and entries.
+    pub fn model(&self) -> &Model {
+        &self.body.model
     }
 
-    /// Replaces the vault's contents. Placeholder until Phase 1c.
-    pub fn set_data(&mut self, data: SecretBytes) {
-        self.body.data = data;
+    /// The vault's groups and entries, for editing. Changes are written by
+    /// the next [`Vault::save`].
+    pub fn model_mut(&mut self) -> &mut Model {
+        &mut self.body.model
     }
 
     /// Confirms that the user retyped the recovery code correctly.
@@ -888,7 +890,7 @@ mod tests {
             recovery: false,
         };
         let (mut v, _) = Vault::create(&path, &opts).unwrap();
-        v.set_data(SecretBytes::copy_from(b"old"));
+        v.model_mut().set_name("old").unwrap();
         v.save(&state).unwrap();
 
         for step in [
@@ -899,7 +901,7 @@ mod tests {
             Step::ReplaceBackup,
             Step::ReplaceVault,
         ] {
-            v.set_data(SecretBytes::copy_from(b"new"));
+            v.model_mut().set_name("new").unwrap();
             assert!(v.save_with(&state, &mut FailAt(step)).is_err());
             let unlock = Unlock::Password {
                 password: b"pw",
@@ -907,8 +909,8 @@ mod tests {
             };
             let reopened = Vault::open(&path, &unlock, &state, OpenMode::ReadOnly).unwrap();
             assert_eq!(
-                reopened.data().expose(),
-                b"old",
+                reopened.model().name().as_str(),
+                "old",
                 "after failure at {step:?}"
             );
         }

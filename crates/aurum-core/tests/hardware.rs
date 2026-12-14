@@ -15,9 +15,8 @@ use std::path::{Path, PathBuf};
 
 use aurum_core::crypto::Argon2Cost;
 use aurum_core::format::{KDF_FLOOR_MEMORY_KIB, KDF_FLOOR_PASSES, SlotKind};
-use aurum_core::{
-    CreateOptions, Error, Fido2Combine, OpenMode, SecretBytes, StateFile, Unlock, Vault,
-};
+use aurum_core::model::{EntryData, Text};
+use aurum_core::{CreateOptions, Error, Fido2Combine, OpenMode, StateFile, Unlock, Vault};
 use aurum_hw::{DeviceId, HwError, Interaction, MockFactor, OtpSlot, Pin};
 
 const COST: Argon2Cost = Argon2Cost {
@@ -72,7 +71,7 @@ fn create(env: &Env, recovery: bool) -> (Vault, Option<String>) {
         v.confirm_recovery(&text).unwrap();
         text
     });
-    v.set_data(SecretBytes::copy_from(b"secret data"));
+    put(&mut v, b"secret data");
     (v, code)
 }
 
@@ -102,6 +101,33 @@ fn fido_env() -> (Env, MockFactor, DeviceId, Vault) {
     (env, keys, a, v)
 }
 
+/// Stores `secret` as the password of the vault's single probe entry.
+fn put(v: &mut Vault, secret: &[u8]) {
+    let data = EntryData {
+        title: Text::new("probe"),
+        password: Text::new(std::str::from_utf8(secret).unwrap()),
+        ..EntryData::default()
+    };
+    let m = v.model_mut();
+    match m.entries().first().map(|e| e.id()) {
+        Some(id) => m.update_entry(id, data, 2).unwrap(),
+        None => {
+            let root = m.root();
+            m.add_entry(root, data, 1).unwrap();
+        }
+    }
+}
+
+/// The probe entry's password.
+fn get(v: &Vault) -> Vec<u8> {
+    v.model().entries()[0]
+        .data()
+        .password
+        .as_str()
+        .as_bytes()
+        .to_vec()
+}
+
 #[test]
 fn fido2_with_password_unlocks_and_needs_both() {
     let (env, keys, a, mut v) = fido_env();
@@ -115,7 +141,7 @@ fn fido2_with_password_unlocks_and_needs_both() {
     drop(v);
 
     let v = open(&env, &hw(&keys, &RIGHT_PIN, Some(b"pw2"), None)).unwrap();
-    assert_eq!(v.data().expose(), b"secret data");
+    assert_eq!(get(&v), b"secret data");
     assert_eq!(keys.touches(&a), 3);
     drop(v);
 
@@ -208,7 +234,7 @@ fn hardware_only_slot_is_never_alone() {
     drop(v);
 
     let v = open(&env, &hw(&keys, &RIGHT_PIN, None, None)).unwrap();
-    assert_eq!(v.data().expose(), b"secret data");
+    assert_eq!(get(&v), b"secret data");
     drop(v);
     // The PIN is the second factor: without it nothing opens.
     let e = open(&env, &hw(&keys, &Ui(b"9999"), None, None)).unwrap_err();
@@ -292,7 +318,7 @@ fn yubikey_slot_needs_password_and_key() {
     drop(v);
 
     let v = open(&env, &hw(&keys, &RIGHT_PIN, Some(b"pw2"), None)).unwrap();
-    assert_eq!(v.data().expose(), b"secret data");
+    assert_eq!(get(&v), b"secret data");
     drop(v);
     let e = open(&env, &hw(&keys, &RIGHT_PIN, Some(b"nope"), None)).unwrap_err();
     assert!(matches!(e, Error::UnlockFailed), "{e:?}");

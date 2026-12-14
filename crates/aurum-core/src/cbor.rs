@@ -85,7 +85,6 @@ impl<'a, S: Sink> Writer<'a, S> {
         self.out.put(b);
     }
 
-    #[allow(dead_code)] // Used by the entry model in Phase 1c.
     pub(crate) fn text(&mut self, s: &str) {
         self.head(MAJOR_TEXT, s.len() as u64);
         self.out.put(s.as_bytes());
@@ -99,7 +98,6 @@ impl<'a, S: Sink> Writer<'a, S> {
         self.head(MAJOR_MAP, len as u64);
     }
 
-    #[allow(dead_code)] // Used by the entry model in Phase 1c.
     pub(crate) fn bool(&mut self, b: bool) {
         self.out.put(&[if b { TRUE } else { FALSE }]);
     }
@@ -226,7 +224,6 @@ impl<'a> Reader<'a> {
         Ok(a)
     }
 
-    #[allow(dead_code)] // Used by the entry model in Phase 1c.
     pub(crate) fn text(&mut self) -> Result<&'a str> {
         let n = self.len(MAJOR_TEXT)?;
         let b = self.take(n)?;
@@ -261,7 +258,6 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    #[allow(dead_code)] // Used by the entry model in Phase 1c.
     pub(crate) fn bool(&mut self) -> Result<bool> {
         match self.byte()? {
             FALSE => Ok(false),

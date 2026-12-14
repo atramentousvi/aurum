@@ -16,9 +16,8 @@ use std::path::{Path, PathBuf};
 
 use aurum_core::crypto::Argon2Cost;
 use aurum_core::format::{KDF_FLOOR_MEMORY_KIB, KDF_FLOOR_PASSES};
-use aurum_core::{
-    CreateOptions, Error, OpenMode, RollbackStatus, SecretBytes, StateFile, Unlock, Vault,
-};
+use aurum_core::model::{EntryData, Text};
+use aurum_core::{CreateOptions, Error, OpenMode, RollbackStatus, StateFile, Unlock, Vault};
 
 const COST: Argon2Cost = Argon2Cost {
     memory_kib: KDF_FLOOR_MEMORY_KIB,
@@ -60,8 +59,35 @@ fn create(path: &Path, state: &StateFile, data: &[u8]) {
     };
     let (mut v, code) = Vault::create(path, &opts).unwrap();
     assert!(code.is_none());
-    v.set_data(SecretBytes::copy_from(data));
+    put(&mut v, data);
     v.save(state).unwrap();
+}
+
+/// Stores `secret` as the password of the vault's single probe entry.
+fn put(v: &mut Vault, secret: &[u8]) {
+    let data = EntryData {
+        title: Text::new("probe"),
+        password: Text::new(std::str::from_utf8(secret).unwrap()),
+        ..EntryData::default()
+    };
+    let m = v.model_mut();
+    match m.entries().first().map(|e| e.id()) {
+        Some(id) => m.update_entry(id, data, 2).unwrap(),
+        None => {
+            let root = m.root();
+            m.add_entry(root, data, 1).unwrap();
+        }
+    }
+}
+
+/// The probe entry's password.
+fn get(v: &Vault) -> Vec<u8> {
+    v.model().entries()[0]
+        .data()
+        .password
+        .as_str()
+        .as_bytes()
+        .to_vec()
 }
 
 #[test]
@@ -71,15 +97,15 @@ fn create_save_reopen_edit() {
     create(&path, &state, b"first");
 
     let mut v = Vault::open(&path, &pw(b"correct horse"), &state, OpenMode::ReadWrite).unwrap();
-    assert_eq!(v.data().expose(), b"first");
+    assert_eq!(get(&v), b"first");
     assert_eq!(v.save_counter(), 1);
     assert_eq!(v.rollback_status(), RollbackStatus::Current);
-    v.set_data(SecretBytes::copy_from(b"second"));
+    put(&mut v, b"second");
     v.save(&state).unwrap();
     drop(v);
 
     let v = Vault::open(&path, &pw(b"correct horse"), &state, OpenMode::ReadOnly).unwrap();
-    assert_eq!(v.data().expose(), b"second");
+    assert_eq!(get(&v), b"second");
     assert_eq!(v.save_counter(), 2);
     assert!(v.is_read_only());
 }
@@ -167,13 +193,13 @@ fn recovery_code_must_be_confirmed_and_unlocks() {
             .is_err()
     );
     v.confirm_recovery(&text).unwrap();
-    v.set_data(SecretBytes::copy_from(b"rescued"));
+    put(&mut v, b"rescued");
     v.save(&state).unwrap();
     drop(v);
 
     let r = Unlock::Recovery { code: &text };
     let v = Vault::open(&path, &r, &state, OpenMode::ReadOnly).unwrap();
-    assert_eq!(v.data().expose(), b"rescued");
+    assert_eq!(get(&v), b"rescued");
     assert!(matches!(
         Vault::open(
             &path,
@@ -228,7 +254,7 @@ fn rollback_is_detected_and_can_be_accepted() {
     create(&path, &state, b"v1");
     let old = std::fs::read(&path).unwrap();
     let mut v = Vault::open(&path, &pw(b"correct horse"), &state, OpenMode::ReadWrite).unwrap();
-    v.set_data(SecretBytes::copy_from(b"v2"));
+    put(&mut v, b"v2");
     v.save(&state).unwrap();
     drop(v);
 
@@ -244,7 +270,7 @@ fn rollback_is_detected_and_can_be_accepted() {
     );
     assert!(v.is_read_only());
     assert!(matches!(v.save(&state), Err(Error::ReadOnly)));
-    assert_eq!(v.data().expose(), b"v1");
+    assert_eq!(get(&v), b"v1");
 
     v.accept_rollback(&state).unwrap();
     assert!(!v.is_read_only());
@@ -260,13 +286,13 @@ fn backup_holds_previous_version() {
     let (path, state) = (env.path("v.aurum"), env.state());
     create(&path, &state, b"v1");
     let mut v = Vault::open(&path, &pw(b"correct horse"), &state, OpenMode::ReadWrite).unwrap();
-    v.set_data(SecretBytes::copy_from(b"v2"));
+    put(&mut v, b"v2");
     v.save(&state).unwrap();
     drop(v);
     let bak = env.path("v.aurum.bak");
     // The backup is a complete older vault; opening it reports a rollback.
     let v = Vault::open(&bak, &pw(b"correct horse"), &state, OpenMode::ReadOnly).unwrap();
-    assert_eq!(v.data().expose(), b"v1");
+    assert_eq!(get(&v), b"v1");
     assert!(v.rollback_status().needs_acceptance());
 }
 

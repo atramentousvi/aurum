@@ -11,6 +11,9 @@ use std::time::{Duration, Instant};
 
 use aurum_core::crypto::Argon2Cost;
 use aurum_core::format::{KDF_FLOOR_MEMORY_KIB, KDF_FLOOR_PASSES, MAX_FILE_LEN};
+use aurum_core::generator::{self, PassphraseOptions, PasswordOptions};
+use aurum_core::model::{Attachment, EntryData, Field, SshKey, Text};
+use aurum_core::totp::{self, Algorithm, Totp};
 use aurum_core::{
     CreateOptions, Error, Fido2Combine, OpenMode, RollbackStatus, SecretBytes, StateFile, Unlock,
     Vault,
@@ -23,6 +26,28 @@ pub const PASSWORD: &str = "review-needle-password-7f3a";
 pub const CONTENTS: &str = "review-needle-contents-91c2";
 const KEY_FILE: &str = "review-needle-keyfile-5d0e";
 const SECOND_PASSWORD: &str = "review-needle-second-44b1";
+const NOTES: &str = "review-needle-notes-2b8e";
+const FIELD: &str = "review-needle-field-6a17";
+const ATTACHMENT: &str = "review-needle-attachment-c03d";
+const TOTP_SECRET: &str = "review-needle-totp-0d5b";
+const SSH_KEY: &str = "review-needle-sshkey-e9f4";
+const SSH_PASSPHRASE: &str = "review-needle-sshpass-71aa";
+/// Every needle a vault holds; none may appear in files at rest, `Debug`
+/// output or the reports.
+const NEEDLES: &[&str] = &[
+    PASSWORD,
+    CONTENTS,
+    KEY_FILE,
+    SECOND_PASSWORD,
+    NOTES,
+    FIELD,
+    ATTACHMENT,
+    TOTP_SECRET,
+    SSH_KEY,
+    SSH_PASSPHRASE,
+];
+/// A searchable title shared by every probe entry.
+const PROBE_TITLE: &str = "Review probe";
 
 const COST: Argon2Cost = Argon2Cost {
     memory_kib: KDF_FLOOR_MEMORY_KIB,
@@ -67,9 +92,88 @@ fn outcome<T>(r: &Result<T, Error>) -> String {
 }
 
 pub fn register_secrets(rec: &mut Recorder) {
-    for s in [PASSWORD, CONTENTS, KEY_FILE, SECOND_PASSWORD] {
-        rec.secrets.insert(s.to_owned());
+    for s in NEEDLES {
+        rec.secrets.insert((*s).to_owned());
     }
+}
+
+/// An entry that uses every kind of entry data, with `password` as its
+/// password and needles everywhere else that holds a secret.
+fn probe(password: &str) -> Result<EntryData, Error> {
+    Ok(EntryData {
+        title: Text::new(PROBE_TITLE),
+        username: Text::new("reviewer"),
+        password: Text::new(password),
+        url: Text::new("https://example.invalid/login"),
+        notes: Text::new(NOTES),
+        tags: vec![Text::new("review")],
+        fields: vec![Field {
+            name: Text::new("PIN"),
+            value: Text::new(FIELD),
+            protected: true,
+        }],
+        attachments: vec![Attachment {
+            name: Text::new("note.txt"),
+            data: SecretBytes::copy_from(ATTACHMENT.as_bytes()),
+        }],
+        totp: Some(Totp::new(
+            SecretBytes::copy_from(TOTP_SECRET.as_bytes()),
+            Algorithm::Sha256,
+            8,
+            30,
+        )?),
+        ssh_key: Some(SshKey {
+            private_key: SecretBytes::copy_from(SSH_KEY.as_bytes()),
+            public_key: Text::new("ssh-ed25519 AAAA review"),
+            comment: Text::new("review@aurum"),
+            passphrase: SecretBytes::copy_from(SSH_PASSPHRASE.as_bytes()),
+            add_to_agent: true,
+            confirm_on_use: true,
+        }),
+        expires: None,
+    })
+}
+
+/// Stores `password` in the vault's probe entry, adding the entry the
+/// first time.
+fn fill(v: &mut Vault, password: &str) -> Result<(), Error> {
+    let data = probe(password)?;
+    let m = v.model_mut();
+    let existing = m
+        .entries()
+        .iter()
+        .find(|e| e.data().title.as_str() == PROBE_TITLE)
+        .map(|e| e.id());
+    match existing {
+        Some(id) => m.update_entry(id, data, 2),
+        None => {
+            let root = m.root();
+            m.add_entry(root, data, 1).map(|_| ())
+        }
+    }
+}
+
+/// Whether the vault's probe entry holds `password` and every needle.
+fn holds(v: &Vault, password: &str) -> bool {
+    v.model().entries().iter().any(|e| {
+        let d = e.data();
+        d.title.as_str() == PROBE_TITLE
+            && d.password.as_str() == password
+            && d.notes.as_str() == NOTES
+            && d.fields
+                .first()
+                .is_some_and(|f| f.value.as_str() == FIELD && f.protected)
+            && d.attachments
+                .first()
+                .is_some_and(|a| a.data.expose() == ATTACHMENT.as_bytes())
+            && d.totp
+                .as_ref()
+                .is_some_and(|t| t.secret().expose() == TOTP_SECRET.as_bytes())
+            && d.ssh_key.as_ref().is_some_and(|k| {
+                k.private_key.expose() == SSH_KEY.as_bytes()
+                    && k.passphrase.expose() == SSH_PASSPHRASE.as_bytes()
+            })
+    })
 }
 
 /// Creates a vault holding [`CONTENTS`], saves it and returns its path.
@@ -87,7 +191,7 @@ fn new_vault(
         recovery: false,
     };
     let (mut v, _) = Vault::create(&path, &opts)?;
-    v.set_data(SecretBytes::copy_from(CONTENTS.as_bytes()));
+    fill(&mut v, CONTENTS)?;
     v.save(state)?;
     Ok(path)
 }
@@ -162,12 +266,10 @@ pub fn suite(rec: &mut Recorder) {
         "ms",
         None,
     );
-    let round_trip = r
-        .as_ref()
-        .is_ok_and(|v| v.data().expose() == CONTENTS.as_bytes());
+    let round_trip = r.as_ref().is_ok_and(|v| holds(v, CONTENTS));
     rec.expect(
         "VLT-REOPEN",
-        "reopen with the password; contents round-trip",
+        "reopen with the password; every field of an entry round-trips",
         &["VLT-02"],
         round_trip,
         format!("got {}", outcome(&r)),
@@ -253,6 +355,9 @@ pub fn suite(rec: &mut Recorder) {
     slots(rec, &dir, &state);
     at_rest(rec, &dir, &main);
     hardware(rec, &dir, &state);
+    entries(rec, &dir, &state);
+    one_time_codes(rec);
+    generator_checks(rec);
 }
 
 fn recovery(rec: &mut Recorder, dir: &Path, state: &StateFile) {
@@ -278,7 +383,7 @@ fn recovery(rec: &mut Recorder, dir: &Path, state: &StateFile) {
     for group in text.split(['-', ' ']).filter(|g| g.len() >= 6) {
         rec.secrets.insert(group.to_owned());
     }
-    v.set_data(SecretBytes::copy_from(CONTENTS.as_bytes()));
+    let filled = fill(&mut v, CONTENTS);
     let unconfirmed = v.save(state);
     let mistyped = v.confirm_recovery(&text.chars().rev().collect::<String>());
     let confirmed = v.confirm_recovery(&text);
@@ -294,13 +399,12 @@ fn recovery(rec: &mut Recorder, dir: &Path, state: &StateFile) {
         "VLT-RECOVERY",
         "the recovery code must be confirmed before saving, and then unlocks the vault",
         &["VLT-05"],
-        matches!(unconfirmed, Err(Error::RecoveryUnconfirmed))
+        filled.is_ok()
+            && matches!(unconfirmed, Err(Error::RecoveryUnconfirmed))
             && mistyped.is_err()
             && confirmed.is_ok()
             && saved.is_ok()
-            && by_code
-                .as_ref()
-                .is_ok_and(|v| v.data().expose() == CONTENTS.as_bytes()),
+            && by_code.as_ref().is_ok_and(|v| holds(v, CONTENTS)),
         format!(
             "unconfirmed save: {}, mistyped: {}, confirmed: {}, save: {}, unlock: {}",
             outcome(&unconfirmed),
@@ -315,7 +419,7 @@ fn recovery(rec: &mut Recorder, dir: &Path, state: &StateFile) {
 fn files(rec: &mut Recorder, dir: &Path, state: &StateFile, main: &Path) {
     // Saving again keeps one backup and leaves no temporary files.
     let r = open(main, state, &pw(PASSWORD), OpenMode::ReadWrite).and_then(|mut v| {
-        v.set_data(SecretBytes::copy_from(format!("{CONTENTS} v2").as_bytes()));
+        fill(&mut v, &format!("{CONTENTS} v2"))?;
         v.save(state)
     });
     let bak = PathBuf::from(format!("{}.bak", main.display()));
@@ -348,9 +452,7 @@ fn files(rec: &mut Recorder, dir: &Path, state: &StateFile, main: &Path) {
         "VLT-BACKUP",
         "the backup is the previous version and opens",
         &["VLT-07"],
-        bak_opens
-            .as_ref()
-            .is_ok_and(|v| v.data().expose() == CONTENTS.as_bytes()),
+        bak_opens.as_ref().is_ok_and(|v| holds(v, CONTENTS)),
         format!("got {}", outcome(&bak_opens)),
     );
     drop(bak_opens);
@@ -555,7 +657,7 @@ fn at_rest(rec: &mut Recorder, dir: &Path, main: &Path) {
     let mut found = Vec::new();
     for f in &files {
         let Ok(bytes) = fs::read(f) else { continue };
-        for secret in [PASSWORD, CONTENTS, KEY_FILE] {
+        for secret in NEEDLES {
             for enc in encodings(secret) {
                 if bytes.windows(enc.len()).any(|w| w == enc.as_slice()) {
                     found.push(format!(
@@ -569,7 +671,7 @@ fn at_rest(rec: &mut Recorder, dir: &Path, main: &Path) {
     }
     rec.expect(
         "VLT-AT-REST",
-        "no password, key file or contents in the vault, backup or state file (plain, hex, UTF-16, reversed)",
+        "no password, key file or entry secret (password, notes, field, attachment, TOTP, SSH key) in the vault, backup or state file (plain, hex, UTF-16, reversed)",
         &["VLT-12"],
         found.is_empty() && files.len() == 3,
         format!("files checked: {}, found: {found:?}", files.len()),
@@ -615,21 +717,23 @@ fn at_rest(rec: &mut Recorder, dir: &Path, main: &Path) {
     if let Ok(v) = &opened {
         texts.push(("Vault", format!("{v:?}")));
     }
+    if let Ok(d) = probe(CONTENTS) {
+        texts.push(("EntryData", format!("{d:?}")));
+    }
     let leaks: Vec<&str> = texts
         .iter()
         .filter(|(_, t)| {
-            t.contains(PASSWORD)
-                || t.contains(CONTENTS)
-                || contains_bytes(t, PASSWORD)
-                || contains_bytes(t, CONTENTS)
+            NEEDLES
+                .iter()
+                .any(|n| t.contains(n) || contains_bytes(t, n))
         })
         .map(|(name, _)| *name)
         .collect();
     rec.expect(
         "VLT-DEBUG",
-        "Debug output of vaults, unlock requests, PINs and secrets shows no secret",
+        "Debug output of vaults, entries, unlock requests, PINs and secrets shows no secret",
         &["VLT-13"],
-        opened.is_ok() && leaks.is_empty() && texts.len() == 7,
+        opened.is_ok() && leaks.is_empty() && texts.len() == 8,
         format!("{} types checked; secret shown by {leaks:?}", texts.len()),
     );
 }
@@ -1136,4 +1240,296 @@ pub fn lifecycle(dir: &Path) -> i32 {
         }
     );
     i32::from(!ok)
+}
+
+/// Groups, history, the recycle bin and search, through a saved and
+/// reopened vault; SSH key data kept exactly.
+fn entries(rec: &mut Recorder, dir: &Path, state: &StateFile) {
+    let path = dir.join("entries.aurum");
+    let opts = CreateOptions {
+        password: PASSWORD.as_bytes(),
+        key_file: None,
+        kdf: COST,
+        recovery: false,
+    };
+    let built = Vault::create(&path, &opts).and_then(|(mut v, _)| {
+        let m = v.model_mut();
+        let root = m.root();
+        let work = m.add_group(root, "Work", 1)?;
+        let id = m.add_entry(work, probe("first version")?, 1)?;
+        m.update_entry(id, probe("second version")?, 2)?;
+        m.update_entry(id, probe(CONTENTS)?, 3)?;
+        let spare = EntryData {
+            title: Text::new("Spare"),
+            ..EntryData::default()
+        };
+        let spare = m.add_entry(root, spare, 1)?;
+        m.delete_entry(spare, 4)?;
+        v.save(state)?;
+        Ok((id, work, spare))
+    });
+    let Ok((id, work, spare)) = built else {
+        rec.record(
+            "ENT-MODEL",
+            "groups, entries and history survive a save",
+            &["ENT-01"],
+            Status::Fail,
+            format!("building the vault: {}", outcome(&built)),
+        );
+        return;
+    };
+    let reopened = open(&path, state, &pw(PASSWORD), OpenMode::ReadWrite);
+    let Ok(mut v) = reopened else {
+        rec.record(
+            "ENT-MODEL",
+            "groups, entries and history survive a save",
+            &["ENT-01"],
+            Status::Fail,
+            format!("reopening: {}", outcome(&reopened)),
+        );
+        return;
+    };
+
+    let m = v.model();
+    let entry = m.entry(id);
+    let history: Vec<&str> = entry
+        .map(|e| {
+            e.history()
+                .iter()
+                .map(|h| h.data().password.as_str())
+                .collect()
+        })
+        .unwrap_or_default();
+    let in_group = entry.is_some_and(|e| e.group() == work)
+        && m.group(work)
+            .is_some_and(|g| g.name().as_str() == "Work" && g.parent() == Some(m.root()));
+    rec.expect(
+        "ENT-MODEL",
+        "an entry in a subgroup keeps its two earlier versions, oldest first, across a save",
+        &["ENT-01"],
+        holds(&v, CONTENTS) && in_group && history == ["first version", "second version"],
+        format!(
+            "current version intact: {}, in its group: {in_group}, versions kept: {}",
+            holds(&v, CONTENTS),
+            history.len()
+        ),
+    );
+
+    let binned = m.entry(spare).is_some_and(|e| m.in_recycle_bin(e.group()));
+    let by_title = m.search("review PROBE").iter().any(|e| e.id() == id);
+    let by_secret: usize = [CONTENTS, FIELD, ATTACHMENT, SSH_KEY]
+        .iter()
+        .map(|s| m.search(s).len())
+        .sum();
+    rec.expect(
+        "ENT-SEARCH",
+        "search ignores case and finds titles, but never matches passwords, fields, attachments or keys",
+        &["ENT-01"],
+        by_title && by_secret == 0,
+        format!("found by title: {by_title}, matches on secrets: {by_secret}"),
+    );
+
+    let m = v.model_mut();
+    let capped =
+        m.set_history_max(1).is_ok() && m.entry(id).is_some_and(|e| e.history().len() == 1);
+    let purged = m.delete_entry(spare, 5).is_ok() && m.entry(spare).is_none();
+    let over = m
+        .set_history_max(aurum_core::model::MAX_HISTORY + 1)
+        .is_err();
+    rec.expect(
+        "ENT-BIN",
+        "delete moves to the recycle bin and a second delete purges; lowering the history limit drops old versions",
+        &["ENT-01"],
+        binned && purged && capped && over,
+        format!("in bin: {binned}, purged: {purged}, history capped: {capped}, limit enforced: {over}"),
+    );
+
+    let ssh = v.model().entry(id).and_then(|e| e.data().ssh_key.as_ref());
+    let kept = ssh.is_some_and(|k| {
+        k.private_key.expose() == SSH_KEY.as_bytes()
+            && k.passphrase.expose() == SSH_PASSPHRASE.as_bytes()
+            && k.public_key.as_str() == "ssh-ed25519 AAAA review"
+            && k.comment.as_str() == "review@aurum"
+            && k.add_to_agent
+            && k.confirm_on_use
+    });
+    let mut too_big = probe("x").ok();
+    if let Some(k) = too_big.as_mut().and_then(|d| d.ssh_key.as_mut()) {
+        k.private_key = SecretBytes::new(vec![b'k'; aurum_core::model::MAX_SSH_KEY + 1]);
+    }
+    let refused = too_big.is_some_and(|d| {
+        let m = v.model_mut();
+        let root = m.root();
+        m.add_entry(root, d, 6).is_err()
+    });
+    rec.expect(
+        "ENT-SSH",
+        "SSH key data (key, passphrase, public line, comment, agent flags) is kept exactly; an oversized key is refused",
+        &["ENT-03"],
+        kept && refused,
+        format!("kept: {kept}, oversized refused: {refused}"),
+    );
+}
+
+/// RFC 6238 appendix B, links in the Key Uri Format, and codes from a
+/// stored secret.
+fn one_time_codes(rec: &mut Recorder) {
+    // RFC 6238 appendix B: the seed is the ASCII digits repeated to the
+    // hash's block-size key length.
+    let seed = |n: usize| -> Vec<u8> { b"1234567890".iter().copied().cycle().take(n).collect() };
+    let cases: [(Algorithm, usize, u64, &str); 6] = [
+        (Algorithm::Sha1, 20, 59, "94287082"),
+        (Algorithm::Sha256, 32, 59, "46119246"),
+        (Algorithm::Sha512, 64, 59, "90693936"),
+        (Algorithm::Sha1, 20, 1_111_111_109, "07081804"),
+        (Algorithm::Sha256, 32, 1_111_111_109, "68084774"),
+        (Algorithm::Sha512, 64, 20_000_000_000, "47863826"),
+    ];
+    let mut wrong = Vec::new();
+    for (alg, len, time, want) in cases {
+        let got = Totp::new(SecretBytes::new(seed(len)), alg, 8, 30)
+            .and_then(|t| t.code_at(time))
+            .map(|c| c.as_str() == want);
+        if !matches!(got, Ok(true)) {
+            wrong.push(format!("{alg:?} at {time}"));
+        }
+    }
+    rec.expect(
+        "ENT-TOTP-RFC",
+        "TOTP codes match RFC 6238 appendix B for SHA-1, SHA-256 and SHA-512",
+        &["ENT-02"],
+        wrong.is_empty(),
+        format!("mismatches: {wrong:?}"),
+    );
+
+    let link = Totp::from_uri(
+        "otpauth://totp/Example:alice@example.com?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=Example&digits=8",
+    );
+    let parsed = link.as_ref().is_ok_and(|(t, label)| {
+        t.secret().expose() == b"12345678901234567890"
+            && t.digits() == 8
+            && t.period() == 30
+            && label.issuer.as_deref() == Some("Example")
+            && label.account == "alice@example.com"
+    });
+    let refused: Vec<&str> = [
+        "otpauth://hotp/x?secret=GEZDGNBV&counter=1",
+        "otpauth://totp/x?secret=GEZDGNBV&secret=GEZDGNBV",
+        "otpauth://totp/x?secret=not-base32!",
+        "otpauth://totp/x?secret=GEZDGNBV&digits=7",
+        "https://example.com/?secret=GEZDGNBV",
+    ]
+    .into_iter()
+    .filter(|u| Totp::from_uri(u).is_ok())
+    .collect();
+    let base32 = totp::base32_decode("MZXW6YTBOI======").is_ok_and(|b| b.expose() == b"foobar");
+    rec.expect(
+        "ENT-TOTP-URI",
+        "an otpauth link is read (secret, digits, issuer, account); malformed or HOTP links are refused",
+        &["ENT-02"],
+        parsed && refused.is_empty() && base32,
+        format!("parsed: {parsed}, RFC 4648 vector: {base32}, wrongly accepted: {refused:?}"),
+    );
+}
+
+/// Random passwords and passphrases: length, character classes, word list
+/// and entropy, and limits.
+fn generator_checks(rec: &mut Recorder) {
+    let opts = PasswordOptions::default();
+    let a = generator::password(&opts);
+    let b = generator::password(&opts);
+    let classes = |s: &[u8]| {
+        s.iter().any(u8::is_ascii_lowercase)
+            && s.iter().any(u8::is_ascii_uppercase)
+            && s.iter().any(u8::is_ascii_digit)
+            && s.iter().any(u8::is_ascii_punctuation)
+    };
+    let mut ok = false;
+    let mut detail = "generation failed".to_owned();
+    if let (Ok(a), Ok(b)) = (&a, &b) {
+        let (sa, sb) = (a.secret.expose(), b.secret.expose());
+        for s in [sa, sb] {
+            if let Ok(text) = std::str::from_utf8(s) {
+                rec.secrets.insert(text.to_owned());
+            }
+        }
+        ok = sa.len() == opts.length
+            && classes(sa)
+            && classes(sb)
+            && sa != sb
+            && a.entropy_bits > 150.0;
+        detail = format!(
+            "length {}, all classes: {}, two differ: {}, entropy {:.1} bits",
+            sa.len(),
+            classes(sa) && classes(sb),
+            sa != sb,
+            a.entropy_bits
+        );
+    }
+    let plain = PasswordOptions {
+        length: 64,
+        symbols: false,
+        exclude_ambiguous: true,
+        ..PasswordOptions::default()
+    };
+    let clean = generator::password(&plain).is_ok_and(|g| {
+        g.secret
+            .expose()
+            .iter()
+            .all(|c| c.is_ascii_alphanumeric() && !b"0Oo1lI|".contains(c))
+    });
+    let limits = [3usize, 257].iter().all(|&length| {
+        generator::password(&PasswordOptions {
+            length,
+            ..PasswordOptions::default()
+        })
+        .is_err()
+    }) && generator::password(&PasswordOptions {
+        lower: false,
+        upper: false,
+        digits: false,
+        symbols: false,
+        ..PasswordOptions::default()
+    })
+    .is_err();
+    rec.expect(
+        "ENT-GEN-PASSWORD",
+        "passwords have the asked length and classes, leave out what was excluded, differ each time and refuse impossible settings",
+        &["ENT-04"],
+        ok && clean && limits,
+        format!("{detail}; exclusions kept: {clean}; limits enforced: {limits}"),
+    );
+
+    let list: std::collections::HashSet<&str> = generator::words().collect();
+    let phrase = generator::passphrase(&PassphraseOptions::default());
+    let mut ok = false;
+    let mut detail = "generation failed".to_owned();
+    if let Ok(p) = &phrase {
+        let text = std::str::from_utf8(p.secret.expose()).unwrap_or_default();
+        rec.secrets.insert(text.to_owned());
+        let words: Vec<&str> = text.split(' ').collect();
+        let known = words.iter().all(|w| list.contains(w));
+        let expected = 6.0 * (generator::WORDLIST_LEN as f64).log2();
+        ok = words.len() == 6 && known && (p.entropy_bits - expected).abs() < 0.01;
+        detail = format!(
+            "{} words, all from the list: {known}, entropy {:.1} bits",
+            words.len(),
+            p.entropy_bits
+        );
+    }
+    let few = generator::passphrase(&PassphraseOptions {
+        words: 2,
+        ..PassphraseOptions::default()
+    })
+    .is_err();
+    rec.expect(
+        "ENT-GEN-PASSPHRASE",
+        "passphrases use the 7776-word list with the stated entropy; too few words is refused",
+        &["ENT-04"],
+        list.len() == generator::WORDLIST_LEN && ok && few,
+        format!(
+            "word list: {} distinct words; {detail}; too few refused: {few}",
+            list.len()
+        ),
+    );
 }
